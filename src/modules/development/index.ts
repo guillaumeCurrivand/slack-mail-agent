@@ -99,6 +99,7 @@ export function createDevelopmentModule(config: DevelopmentConfig, database: Dat
     },
     menuActions: actions,
     channelActions: actions,
+    readOnlyTableActions: ['navigate', 'open_run', 'routing_open'],
     channelAccess: actor => actor.team === config.SLACK_TEAM_ID ? channels.accessible(actor.channel, actor.user) : Promise.resolve(false),
     forms: configuration.forms,
     menu: (actor, page) => /^routes?_/.test(page) ? routing.page(actor, page) : menus.page(actor, page),

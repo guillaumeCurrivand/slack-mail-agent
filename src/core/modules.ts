@@ -6,6 +6,7 @@ import { mapRowActions, type Button, type Messenger } from './slack.js';
 import { Navigation, type MenuPage } from './navigation.js';
 import type { Sql } from './store.js';
 import { logicalAction } from './presentation.js';
+import type { createTablePanels } from './table-panels.js';
 
 export type JobPayload = Record<string, unknown>;
 export type RoutedJob = { module: string; payload: JobPayload };
@@ -53,7 +54,8 @@ export interface AssistantModule {
   legacyActions?: readonly string[];
   initialize?(sql: Sql): Promise<void>;
   registerRoutes?(app: FastifyInstance): void;
-  workObject?: { type: string; open(actor: Actor, request: WorkObjectRequest): Promise<void> };
+  /** Bound menu actions that only read and display an existing screen. */
+  readOnlyTableActions?: readonly string[];
   /** Opt-in signed channel receipt. Only durable enqueue belongs on this path. */
   receiveChannel?(actor: Actor, payload: JobPayload, eventId: string): Promise<void>;
   cleanup?(pool: Pool): Promise<void>;
@@ -66,7 +68,8 @@ export class ModuleRegistry {
   private modules = new Map<string, AssistantModule>();
   private prefixes = new Map<string, AssistantModule>();
   private legacyActions = new Map<string, string>();
-  constructor(modules: AssistantModule[], private readonly mention?: (actor: Actor, question: string, eventId: string, context: ModuleContext, modules: AssistantModule[]) => Promise<void>) {
+  constructor(modules: AssistantModule[], private readonly mention?: (actor: Actor, question: string, eventId: string, context: ModuleContext, modules: AssistantModule[]) => Promise<void>,
+    readonly tablePanels?: ReturnType<typeof createTablePanels>) {
     for (const module of modules) {
       if (!/^[a-z][a-z0-9_-]*$/.test(module.id) || ['core', 'help', 'budget', 'menu', 'hello', 'hi', 'aide', 'bonjour', 'salut'].includes(module.id) || this.modules.has(module.id)) throw new Error('Invalid or duplicate module identifier.');
       this.modules.set(module.id, module);
@@ -83,6 +86,7 @@ export class ModuleRegistry {
   all() { return [...this.modules.values()]; }
   enabledIds() { return ['core', ...this.modules.keys()]; }
   acceptsChannel(job: RoutedJob) {
+    if (job.module === 'core' && job.payload.type === 'table_panel') return !!this.tablePanels;
     const module = this.modules.get(job.module);
     return !!module?.channelAccess && (job.payload.type === 'text' || module.channelActions?.includes(String(job.payload.action)) === true);
   }
@@ -121,6 +125,7 @@ export class ModuleRegistry {
     if (action === 'core:menu') return { module: 'core', payload: { type: 'text', text: 'menu' } };
     if (action === 'core:navigate') return { module: 'core', payload: { type: 'navigation', value } };
     if (action === 'core:controls') return { module: 'core', payload: { type: 'control_navigation', value } };
+    if (action === 'core:table_panel') return { module: 'core', payload: { type: 'table_panel', value } };
     const separator = action.indexOf(':');
     const id = separator > 0 ? action.slice(0, separator) : this.legacyActions.get(action);
     const name = separator > 0 ? action.slice(separator + 1) : action;
@@ -129,6 +134,9 @@ export class ModuleRegistry {
   }
   async dispatch(job: RoutedJob, actor: Actor, eventId: string, context: ModuleContext) {
     const channel = /^[CG]/.test(actor.channel);
+    if (job.module === 'core' && job.payload.type === 'table_panel') {
+      return this.tablePanels?.launch(actor, eventId, context.sql, context.messenger, job.payload.value, job.payload.timestamp);
+    }
     if (job.module === 'core' && job.payload.type === 'mention') {
       return this.mention?.(actor, String(job.payload.text), eventId, context, channel ? [] : this.all().filter(m => m.answerQuestion));
     }
@@ -164,7 +172,7 @@ export class ModuleRegistry {
     if (!channel && module.channelOnly) return context.messenger.send(actor, { kind: module.name, text: module.channelOnly });
     const namespace = (message: MenuPage) => namespaceMessage(message, module.id);
     let pagedMessageIndex = 0;
-    const messenger: Messenger = { prepare: namespace, replyTarget: context.messenger.replyTarget?.bind(context.messenger), send: (recipient, message) => {
+    const messenger: Messenger = { prepare: namespace, tablePanels: context.messenger.tablePanels, replyTarget: context.messenger.replyTarget?.bind(context.messenger), send: (recipient, message) => {
       const prepared = namespace(message);
       if (context.messenger.post && context.messenger.update)
         return new Navigation(context.sql, context.messenger, channel ? module.id : 'core').show(recipient, `${eventId}:answer:${pagedMessageIndex++}`, prepared);

@@ -22,14 +22,14 @@ export function createServer(config: { SLACK_SIGNING_SECRET: string; SLACK_TEAM_
     if (body.team_id !== config.SLACK_TEAM_ID) return reply.code(403).send();
     const event = body.event;
     if (body.type === 'event_callback' && event?.type === 'entity_details_requested') {
-      const object = modules.all().find(module => module.workObject?.type === event.external_ref?.type)?.workObject;
-      if (!object) return { ok: true };
-      if (!/^[UW][A-Z0-9]+$/.test(event.user ?? '') || !/^D[A-Z0-9]+$/.test(event.channel ?? '') ||
+      const panels = modules.tablePanels, type = event.external_ref?.type;
+      if (!panels?.supports(type)) return { ok: true };
+      if (!/^[UW][A-Z0-9]+$/.test(event.user ?? '') || !/^[DCG][A-Z0-9]+$/.test(event.channel ?? '') ||
           typeof event.message_ts !== 'string' || !/^\d+\.\d+$/.test(event.message_ts) ||
           typeof event.external_ref?.id !== 'string' || typeof event.entity_url !== 'string' || event.entity_url.length > 1000 ||
           typeof event.trigger_id !== 'string' || !event.trigger_id || event.trigger_id.length > 300 ||
           typeof body.event_id !== 'string' || !/^[a-z0-9_-]{1,120}$/i.test(body.event_id)) return reply.code(403).send();
-      await object.open({ team: body.team_id, user: event.user, channel: event.channel }, {
+      await panels.open({ team: body.team_id, user: event.user, channel: event.channel }, type, {
         id: event.external_ref.id, url: event.entity_url, trigger: event.trigger_id, timestamp: event.message_ts, eventId: body.event_id,
       });
       return { ok: true };
@@ -109,7 +109,7 @@ export function createServer(config: { SLACK_SIGNING_SECRET: string; SLACK_TEAM_
     const route = modules.action(action.action_id, action.value ?? '');
     const channel = /^[CG]/.test(body.channel.id);
     if (channel && !modules.acceptsChannel(route)) return reply.code(403).send();
-    if (body.message?.ts !== undefined || (route.module === 'core' && ['navigation', 'control_navigation'].includes(String(route.payload.type))) || route.payload.type === 'menu_action') {
+    if (body.message?.ts !== undefined || (route.module === 'core' && ['navigation', 'control_navigation', 'table_panel'].includes(String(route.payload.type))) || route.payload.type === 'menu_action') {
       const timestamp = body.message?.ts;
       if (typeof timestamp !== 'string' || !/^\d+\.\d+$/.test(timestamp)) return reply.code(400).send();
       route.payload.timestamp = timestamp;
@@ -135,5 +135,6 @@ export function createServer(config: { SLACK_SIGNING_SECRET: string; SLACK_TEAM_
     return { ok: true };
   });
   for (const module of modules.all()) module.registerRoutes?.(app);
+  modules.tablePanels?.registerRoutes(app);
   return app;
 }

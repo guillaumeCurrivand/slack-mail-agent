@@ -15,6 +15,11 @@ export async function boundMenuTarget(sql: Sql, actor: Actor, value: unknown, ti
   return record ? { target: { id, timestamp }, value: boundValue } : undefined;
 }
 
+export async function savedMenuContent(sql: Sql, actor: Actor, target: MenuTarget): Promise<AgentMessage | undefined> {
+  return (await sql.query("SELECT content FROM core_navigation_menus WHERE id=$1 AND owner=$2 AND channel=$3 AND timestamp=$4 AND created_at>=now()-interval '30 days'",
+    [target.id, ownerKey(actor), actor.channel, target.timestamp])).rows[0]?.content ?? undefined;
+}
+
 const TEXT_PAGE_SIZE = 10_000;
 const VISIBLE_BUTTON_LIMIT = 20;
 // Slack determines the actual wrap from the client width. Budget for a compact
@@ -104,8 +109,9 @@ function splitCell(cell: TableCell, maxSize: number): TableCell[] {
   return pages;
 }
 
-function tablePages(table: MessageTable, budget: number): MessageTable[] {
+function tablePages(table: MessageTable, budget: number) {
   const pages: MessageTable[] = [];
+  const rowPages: number[] = [];
   const headings = table.rowButtons ? [table.rowButtonColumn ?? 'Actions'].flat() : [];
   const headerSize = [...table.columns, ...headings].join('').length;
   const actionSize = headings.length * Math.max(75, table.rowButtonFallback?.length ?? 0);
@@ -132,22 +138,34 @@ function tablePages(table: MessageTable, budget: number): MessageTable[] {
         page = createPage();
         size = headerSize;
       }
+      rowPages[index] ??= pages.length;
       page.rows.push(piece);
       page.rowButtons?.push(table.rowButtons?.[index] ?? null);
       size += rowSize;
     }
   }
   pages.push(page);
-  return pages;
+  return { pages, rowPages };
 }
 
-function visiblePage(message: AgentMessage, id: string, requestedControl = 0, requestedText = 0, namespace = 'core', view?: AgentMessage['tableView']): AgentMessage {
-  const textPages = splitText(message.text, !message.kind);
+function tableViews(message: AgentMessage, textPages: string[]) {
+  const table = message.table;
+  if (!table) return { pages: [], rowPages: [] };
+  if (message.tablePaging === false) return { pages: [table], rowPages: [] };
   // Retain full rows and their bound actions in saved content; only delivery is paged.
   const budget = Math.min(WRAPPED_TABLE_LIMIT - 500, 19_000 - Math.max(...textPages.map(text => text.length))
     - (message.resourceLinks ?? []).reduce((sum, link) => sum + link.label.length + link.url.length, 0)
     - (message.buttons ?? []).reduce((sum, button) => sum + button.label.length, 0));
-  const tables = message.table ? message.tablePaging === false ? [message.table] : tablePages(message.table, budget) : [];
+  return tablePages(table, budget);
+}
+
+export function tablePageForRow(message: AgentMessage, row: number) {
+  return tableViews(message, splitText(message.text, !message.kind)).rowPages[row] ?? 0;
+}
+
+function visiblePage(message: AgentMessage, id: string, requestedControl = 0, requestedText = 0, namespace = 'core', view?: AgentMessage['tableView'], showPanel = false): AgentMessage {
+  const textPages = splitText(message.text, !message.kind);
+  const tables = tableViews(message, textPages).pages;
   const contentPages = Math.max(textPages.length, tables.length);
   const textPage = Math.max(0, Math.min(requestedText, contentPages - 1));
   // Ordinary screens keep all choices visible in short Slack action rows.
@@ -165,6 +183,7 @@ function visiblePage(message: AgentMessage, id: string, requestedControl = 0, re
       ...(controlPage + 1 < pages.length ? [pageButton(nextActions, controlPage + 1, textPage)] : []),
       ...(textPage ? [pageButton(tables.length > 1 ? 'Tableau précédent' : 'Précédent', controlPage, textPage - 1)] : []),
       ...(textPage + 1 < contentPages ? [pageButton(tables.length > 1 ? 'Tableau suivant' : 'Suivant', controlPage, textPage + 1)] : []),
+      ...(showPanel && message.table?.rows.length && !message.workObject ? [{ label: 'Ouvrir le tableau interactif', action: 'core:table_panel', value: `${id}|table` }] : []),
       ...(table ? [tableView === 'wrapped' ? pageButton('Tableau compact', controlPage, textPage, 'compact')
         : pageButton('Tableau avec retour à la ligne', controlPage, textPage, 'wrapped')] : [])] };
 }
@@ -187,8 +206,7 @@ export class Navigation {
     const bound = await this.boundTarget(actor, value, timestamp);
     const requested = bound && /^(\d{1,4})\|(\d{1,4})(?:\|(wide|wrapped|compact))?$/.exec(bound.value);
     if (!bound || !requested) return;
-    const saved = (await this.sql.query('SELECT content FROM core_navigation_menus WHERE id=$1 AND owner=$2 AND channel=$3 AND timestamp=$4',
-      [bound.target.id, ownerKey(actor), actor.channel, bound.target.timestamp])).rows[0]?.content as AgentMessage | undefined;
+    const saved = await savedMenuContent(this.sql, actor, bound.target);
     if (!saved) return;
     const [, controlPage, textPage, view] = requested;
     return this.deliver(actor, eventId, bound.target.id, saved, bound.target, false, Number(controlPage), Number(textPage),
@@ -201,6 +219,7 @@ export class Navigation {
     const rowChoices = !!content.table && recordChoices.length === content.table.rows.length;
     const bind = (button: Button) => bindButtons || button.bound ? { ...button, value: `${id}|${button.value}` } : button;
     const rawMessage: AgentMessage = { ...content,
+      ...(content.table && /^[CG]/.test(actor.channel) && this.namespace !== 'core' ? { tableChannelModule: this.namespace } : {}),
       ...(content.table ? { table: { ...content.table, ...(rowChoices ? { rowButtons: recordChoices.map(link => ({ label: 'Ouvrir', action: `${this.namespace}:navigate`, value: `${id}|${link.page}` })) }
         : content.table.rowButtons ? { rowButtons: content.table.rowButtons.map(row => mapRowActions(row, bind)) } : {}) } } : {}),
       buttons: [...(content.buttons ?? []).map(bind),
@@ -212,7 +231,9 @@ export class Navigation {
 
   private async deliver(actor: Actor, eventId: string, id: string, fullMessage: AgentMessage, target?: MenuTarget,
     replaceContent = true, controlPage = 0, textPage = 0, view?: AgentMessage['tableView']) {
-    const message = visiblePage(fullMessage, id, controlPage, textPage, this.namespace, view);
+    const showPanel = !!(this.messenger.tablePanels && this.messenger.post && this.messenger.update &&
+      (/^D/.test(actor.channel) || fullMessage.tableChannelModule));
+    const message = fullMessage.workObject ? fullMessage : visiblePage(fullMessage, id, controlPage, textPage, this.namespace, view, showPanel);
     // Record intent before contacting Slack: an uncertain response must not be resent.
     const claimed = await this.sql.query('INSERT INTO core_navigation_deliveries(event_id,owner) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING event_id', [eventId, ownerKey(actor)]);
     if (!claimed.rows.length) return;

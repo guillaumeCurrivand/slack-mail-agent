@@ -85,11 +85,13 @@ it('registers the opt-in module and goes through signed DM routing, verifying th
     expect(fetcher).not.toHaveBeenCalled();
     expect(send.mock.lastCall?.[1].text).toContain('réservée');
     await deliver('F3', 'UALICE', 'DALICE');
-    expect(send.mock.lastCall?.[1].text).toContain('PDF joint');
+    expect(send.mock.lastCall?.[1].table).toBeDefined();
     expect(send.mock.lastCall?.[1].text).toContain('Aucun mail repéré pour Vercel');
-    expect(send.mock.lastCall?.[1].text).toContain('#all/a1');
-    expect(send.mock.lastCall?.[1].text).not.toContain('#all/b2');
-    expect(send.mock.lastCall?.[1].text).not.toContain('#all/c3');
+    const rows = JSON.stringify(send.mock.lastCall?.[1].table?.rows);
+    expect(rows).toContain('PDF joint');
+    expect(rows).toContain('#all/a1');
+    expect(rows).not.toContain('#all/b2');
+    expect(rows).not.toContain('#all/c3');
     expect(fetcher.mock.calls.map(([request]) => String(request))).not.toContainEqual(expect.stringContaining('/attachments/'));
     fetcher.mockClear();
     fetcher.mockImplementation(async request => String(request).endsWith('/profile') ? Response.json({ emailAddress: 'other@example.test' }) : provider(request));
@@ -239,8 +241,8 @@ it('opts in to one Courrier label through a signed private menu and stops on rem
     await click(alice, stamp, choice);
     expect(latest(alice).message.text).toContain('Mes factures');
     await dm(alice, 'factures 2026-11');
-    expect(latest(alice).message.text).toContain('authuser=alice%40example.test#all/a1');
-    expect(latest(alice).message.text).not.toContain('#all/b2');
+    expect(JSON.stringify(latest(alice).message.table?.rows)).toContain('authuser=alice%40example.test#all/a1');
+    expect(JSON.stringify(latest(alice).message.table?.rows)).not.toContain('#all/b2');
     expect((await mail.load(alice)).connection?.id).toBe('original');
     await dm(bob, 'factures 2026-11');
     expect(latest(bob).message.text).toContain('choisissez un libellé');

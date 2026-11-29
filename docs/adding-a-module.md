@@ -88,6 +88,8 @@ Optional lifecycle methods are:
 
 Only enabled modules are constructed, initialized, and registered. Disabled modules' queued jobs are left untouched and excluded from worker selection, including selection after taking the owner lock. Shared jobs and other modules can still run for that user. A module's cleanup is also paused while disabled; account for that when planning retention and decommissioning.
 
+Tables delivered through shared navigation receive the interactive Slack panel automatically. Use bound `recordChoices` or `core:navigate` for read-only record links. A Module can list a bound menu action in `readOnlyTableActions` if it only reads data and opens an existing screen. Other row controls are carried out on the original Slack table page under the Module's existing rules. Channel tables use the Module's own navigation namespace and access check.
+
 ### Integration-owned background work
 
 An approved company integration can enqueue `IntegrationActor` work with `JobStore.enqueueIntegration`, supplying the Module ID and an explicit workspace/integration identity. Implement `handleIntegration` to receive that identity, SQL, messenger and request time. This dispatch has no User budget or fabricated Slack User; existing User dispatch and ownership remain unchanged. A handler may return a future `Date` to defer durable known-undelivered work. Integration failures remain queued instead of reaching the User job's five-attempt terminal limit. Keep provider checkpoints and retry classifications inside the Module.

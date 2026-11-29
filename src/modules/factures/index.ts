@@ -20,6 +20,13 @@ const back = [{ label: 'Retour aux factures', page: 'main' }];
 const emailLine = (email: BillingEmail) => `• ${escapeCardValue(email.provider)} · ${dates.format(email.date)} · ${labels[email.document]} · [Mail source](${email.source})`;
 const summarizeLines = (lines: string[]) => (lines.length ? lines.slice(0, 12).join('\n') : 'Aucun e-mail de facturation repéré.')
   + (lines.length > 12 ? `\n${lines.length - 12} autre(s) e-mail(s) dans le libellé Gmail.` : '');
+const invoiceList = (emails: BillingEmail[], prose: boolean): Pick<MenuPage, 'text' | 'table'> => {
+  if (prose || !emails.length) return { text: summarizeLines(emails.map(emailLine)) };
+  return { text: `${emails.length} e-mail(s) de facturation repéré(s).`, table: {
+    columns: ['Fournisseur', 'Date', 'Document', 'Source'], literalText: true,
+    rows: emails.map(email => [email.provider, dates.format(email.date), labels[email.document], [{ text: 'Mail source', url: email.source }]]),
+  } };
+};
 
 export function createFacturesModule(config: ReturnType<typeof readFacturesConfig> | undefined, archive: ReturnType<typeof readArchiveConfig>, team: string,
   fetcher = fetch, now = Date.now, courrier?: CourrierSource): AssistantModule {
@@ -34,32 +41,34 @@ export function createFacturesModule(config: ReturnType<typeof readFacturesConfi
     if (text === 'mois dernier') return shiftMonth(current, -1);
   };
 
-  async function report(period: string, sql: Sql, scheduled = false): Promise<MenuPage> {
+  async function report(period: string, sql: Sql, format: 'table' | 'prose' | 'scheduled'): Promise<MenuPage> {
     if (!config) throw new Error('Factures pilot is disabled.');
     const mailbox = await openBillingMailbox(config, fetcher);
     const emails = await findBillingEmails(config, period, mailbox);
-    const save = scheduled && archive && emails.some(email => email.pdfs.length) ? await openInvoiceArchive(archive, sql, team, fetcher) : undefined;
-    const lines = [];
-    for (const email of emails) {
-      const files = new Set<string>();
-      if (save) {
+    const save = format === 'scheduled' && archive && emails.some(email => email.pdfs.length) ? await openInvoiceArchive(archive, sql, team, fetcher) : undefined;
+    let list = invoiceList(emails, format !== 'table');
+    if (save) {
+      const lines: string[] = [];
+      for (const email of emails) {
+        const files = new Set<string>();
         for (const part of email.pdfs) {
           const pdf = await readInvoicePdf(mailbox, email.id, part);
           if (pdf) files.add(await save(pdf, period));
         }
+        lines.push(emailLine(email)
+          + [...files].slice(0, 2).map((url, index) => ` · [PDF Drive ${index + 1}](${url})`).join('')
+          + (files.size > 2 ? ` · [Tous les PDF](https://drive.google.com/drive/folders/${archive!.folder})` : ''));
       }
-      lines.push(emailLine(email)
-        + [...files].slice(0, 2).map((url, index) => ` · [PDF Drive ${index + 1}](${url})`).join('')
-        + (files.size > 2 ? ` · [Tous les PDF](https://drive.google.com/drive/folders/${archive!.folder})` : ''));
+      list = { text: summarizeLines(lines) };
     }
     const found = new Set(emails.map(email => email.provider));
     const missing = config.providers.filter(provider => !found.has(provider.name)).map(provider => provider.name);
     const outstanding = missing.length ? `\n\nAucun mail repéré pour ${missing.join(', ')}. Vérifiez le portail si une facture était attendue.` : '';
-    return { kind: summarize(period), text: summarizeLines(lines) + outstanding, links: back };
+    return { kind: summarize(period), ...list, text: list.text + outstanding, links: back };
   }
 
-  async function readReport(period: string, sql: Sql) {
-    try { return await report(period, sql); }
+  async function readReport(period: string, sql: Sql, prose = false) {
+    try { return await report(period, sql, prose ? 'prose' : 'table'); }
     catch (error) {
       return { kind: summarize(period),
         text: error instanceof MissingInvoiceLabel ? 'Le libellé Gmail configuré est introuvable. Demandez à l’administrateur de vérifier son nom.'
@@ -68,16 +77,17 @@ export function createFacturesModule(config: ReturnType<typeof readFacturesConfi
     }
   }
 
-  async function privateReport(actor: Actor, period: string, sql: Sql, personalOnly = false): Promise<MenuPage> {
+  async function privateReport(actor: Actor, period: string, sql: Sql, personalOnly = false, prose = false): Promise<MenuPage> {
     if (courrier) {
       const selected = await selectedSource(actor, sql);
       if (selected || personalOnly || !pilotAccess(actor)) {
         const personal = await personalBilling(courrier, selected, actor, sql, period);
-        const text = personal.emails ? `Libellé Gmail · ${escapeCardValue(personal.label)}\n\n${summarizeLines(personal.emails.map(emailLine))}` : personal.error;
-        return { kind: `${summarize(period)} · Courrier`, text, links: back };
+        const list = personal.emails ? invoiceList(personal.emails, prose) : { text: personal.error };
+        const text = personal.emails ? `Libellé Gmail · ${escapeCardValue(personal.label)}\n\n${list.text}` : list.text;
+        return { kind: `${summarize(period)} · Courrier`, ...list, text, links: back };
       }
     }
-    return !personalOnly && pilotAccess(actor) ? readReport(period, sql) : { kind: 'Factures', text: notAllowed, links: back };
+    return !personalOnly && pilotAccess(actor) ? readReport(period, sql, prose) : { kind: 'Factures', text: notAllowed, links: back };
   }
 
   return {
@@ -130,7 +140,7 @@ export function createFacturesModule(config: ReturnType<typeof readFacturesConfi
       const period = periodFor(question.match(/\b20\d{2}-\d{2}\b/)?.[0] ??
         (/ce mois|mois en cours|this month/i.test(question) ? 'ce mois' : 'mois dernier'), context.requestedAt);
       if (!period) return 'Indique une période au format AAAA-MM.';
-      const report = await privateReport(actor, period, context.sql);
+      const report = await privateReport(actor, period, context.sql, false, true);
       return `**${report.kind}**\n\n${report.text}`;
     },
     async initialize(sql) {
@@ -161,7 +171,7 @@ export function createFacturesModule(config: ReturnType<typeof readFacturesConfi
         !monthPattern.test(period) || period !== shiftMonth(current, -1) || !recipients.includes(recipient)) return;
       const keys = [team, period, recipient];
       if ((await sql.query('SELECT 1 FROM factures_deliveries WHERE team=$1 AND period=$2 AND recipient=$3', keys)).rows.length) return;
-      const message = await report(period, sql, true);
+      const message = await report(period, sql, 'scheduled');
       const claim = await sql.query(`INSERT INTO factures_deliveries(team,period,recipient,state) VALUES($1,$2,$3,'sending')
         ON CONFLICT DO NOTHING RETURNING recipient`, keys);
       if (!claim.rows.length) return;

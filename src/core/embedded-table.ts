@@ -1,4 +1,4 @@
-/** Shared table renderer for private Slack Work Object panes. Data and actions come from authenticated routes. */
+/** Shared table renderer for Slack Work Object panes. Data and actions come from authenticated routes. */
 export function embeddedTablePage(nonce: string, apiPath: string): string {
   return `<!doctype html>
 <html lang="fr">
@@ -24,7 +24,8 @@ export function embeddedTablePage(nonce: string, apiPath: string): string {
     th, td { padding: 9px 8px; vertical-align: top; overflow-wrap: anywhere; white-space: pre-wrap; border-bottom: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); }
     th { background: color-mix(in srgb, CanvasText 8%, Canvas); }
     tr:last-child td { border-bottom: 0; }
-    td:last-child { width: 1%; white-space: nowrap; }
+    .row-actions { display: flex; flex-wrap: wrap; gap: 6px; min-width: 80px; }
+    .row-actions button { max-width: 100%; overflow-wrap: anywhere; }
     #status { min-height: 1.45em; }
   </style>
 </head>
@@ -49,16 +50,19 @@ export function embeddedTablePage(nonce: string, apiPath: string): string {
     const headers = { Authorization: 'Bearer ' + token };
     const read = cell => Array.isArray(cell) ? cell.map(part => part.text).join('') : cell;
 
-    async function open(index, button) {
+    async function open(row, action, direct, button) {
+      const key = row + ':' + action;
+      activated.add(key);
       button.disabled = true;
       status.textContent = 'Ouverture dans la conversation…';
       try {
         const response = await fetch(base + '/ouvrir', { method: 'POST', credentials: 'omit',
-          headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ row: index }) });
+          headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ row, action }) });
         if (!response.ok) throw new Error(String(response.status));
-        activated.add(index);
-        status.textContent = 'Écran demandé. Retrouvez-le dans votre conversation Slack.';
+        status.textContent = direct ? 'Écran demandé. Retrouvez-le dans votre conversation Slack.'
+          : 'Retrouvez les actions de cette ligne dans le tableau d’origine, dans Slack.';
       } catch (error) {
+        activated.delete(key);
         button.disabled = false;
         status.textContent = error.message === '401'
           ? 'Cette consultation a expiré. Rouvrez la carte dans Slack.'
@@ -90,21 +94,22 @@ export function embeddedTablePage(nonce: string, apiPath: string): string {
       if (!token) { status.textContent = 'Ouvrez ce tableau depuis la carte dans votre conversation Slack.'; return; }
       const response = await fetch(base + '/donnees', { headers, credentials: 'omit' });
       if (!response.ok) throw new Error('Unavailable');
-      const { title, columns, rows, filterColumn } = await response.json();
+      const { title, columns, rows, filterColumn, actions = [] } = await response.json();
+      const hasActions = actions.some(row => row.length);
       document.title = title + ' · Mayassistant';
       document.getElementById('title').textContent = title;
       const headings = document.createElement('tr');
-      for (const name of [...columns, 'Actions']) {
+      for (const name of hasActions ? [...columns, 'Actions'] : columns) {
         const th = document.createElement('th');
         th.scope = 'col';
         th.textContent = name;
         headings.append(th);
       }
       document.querySelector('thead').append(headings);
-      if (filterColumn === undefined) document.getElementById('filter-label').hidden = true;
+      if (filterColumn === undefined || filterColumn < 0) document.getElementById('filter-label').hidden = true;
       else {
         document.getElementById('filter-title').textContent = columns[filterColumn];
-        for (const value of new Set(rows.map(row => read(row[filterColumn])).filter(Boolean))) filter.add(new Option(value, value));
+        for (const value of new Set(rows.map(row => read(row[filterColumn])).filter(value => value && value.length <= 100))) filter.add(new Option(value, value));
       }
 
       function render() {
@@ -115,15 +120,22 @@ export function embeddedTablePage(nonce: string, apiPath: string): string {
           if (!row.some(cell => read(cell).toLocaleLowerCase('fr').includes(query))) return;
           const tr = document.createElement('tr');
           tr.append(...row.map(renderCell));
-          const actions = document.createElement('td');
-          const button = document.createElement('button');
-          button.type = 'button';
-          button.textContent = 'Ouvrir';
-          button.setAttribute('aria-label', 'Ouvrir ' + read(row[0]));
-          button.disabled = activated.has(index);
-          button.addEventListener('click', () => open(index, button));
-          actions.append(button);
-          tr.append(actions);
+          if (hasActions) {
+            const td = document.createElement('td');
+            const controls = document.createElement('div');
+            controls.className = 'row-actions';
+            (actions[index] ?? []).forEach(({ label, direct }, action) => {
+              const button = document.createElement('button');
+              button.type = 'button';
+              button.textContent = direct ? label : label + ' dans Slack';
+              button.setAttribute('aria-label', button.textContent + ' · ' + read(row[0]));
+              button.disabled = activated.has(index + ':' + action);
+              button.addEventListener('click', () => open(index, action, direct, button));
+              controls.append(button);
+            });
+            td.append(controls);
+            tr.append(td);
+          }
           tbody.append(tr);
         });
         status.textContent = tbody.rows.length ? '' : 'Aucun résultat.';

@@ -4,7 +4,7 @@ Le pilote utilise `production@mayasquad.com` et les e-mails de facturation Anthr
 
 ## Consulter les factures
 
-Dans un DM avec Mayassistant, ouvrez **Menu → Factures** ou envoyez `factures mois dernier`, `factures ce mois` ou `factures 2026-11`. En DM, une mention comme `@Mayassistant factures Quels reçus as-tu trouvés pour 2026-11 ?` donne le même relevé en texte. Seuls les utilisateurs Slack configurés accèdent aux résultats. Un lien vers Gmail conserve les permissions de la boîte d’origine.
+Dans un DM avec Mayassistant, ouvrez **Menu → Factures** ou envoyez `factures mois dernier`, `factures ce mois` ou `factures 2026-11`. Le tableau présente les e-mails repérés par fournisseur, date et type de document. **Ouvrir le tableau interactif** permet de rechercher dans le relevé. En DM, une mention comme `@Mayassistant factures Quels reçus as-tu trouvés pour 2026-11 ?` donne un récapitulatif en texte. Seuls les utilisateurs Slack configurés accèdent aux résultats. Un lien vers Gmail conserve les permissions de la boîte d’origine.
 
 Le résultat identifie les e-mails qui contiennent un PDF, les liens Stripe reconnus et les documents à vérifier. Il indique aussi pour quels fournisseurs configurés aucun mail n’a été trouvé. Le rapprochement avec les prélèvements et la collecte depuis les espaces clients restent manuels.
 

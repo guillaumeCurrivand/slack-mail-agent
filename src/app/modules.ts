@@ -18,13 +18,14 @@ import { readDevelopmentConfig } from '../modules/development/config.js';
 import { createDevelopmentModule } from '../modules/development/index.js';
 import { createFacturesModule, readArchiveConfig, readFacturesConfig } from '../modules/factures/index.js';
 import { createConnexionModule } from '../modules/connexion/index.js';
-import { createConnexionPanel } from '../modules/connexion/panel.js';
+import { createTablePanels } from '../core/table-panels.js';
 import type { AssistantModule } from '../core/modules.js';
 
 export function createModules(config: Config, sql: Sql, env: NodeJS.ProcessEnv = process.env) {
   const enabled: AssistantModule[] = [];
+  const tablePanels = createTablePanels(config, sql, id => enabled.find(module => module.id === id));
   const factories = {
-    connexion: () => createConnexionModule(config.SLACK_TEAM_ID, () => enabled, createConnexionPanel(config, sql)),
+    connexion: () => createConnexionModule(config.SLACK_TEAM_ID, () => enabled, tablePanels),
     hyperdx: () => createHyperdxModule(readHyperdxConfig(env), config.SLACK_TEAM_ID, config.SLACK_BOT_TOKEN),
     factures: () => {
       const courrier = config.enabledModules.includes('mail') ? createMailFacturesSource(readMailConfig(env)) : undefined;
@@ -44,5 +45,5 @@ export function createModules(config: Config, sql: Sql, env: NodeJS.ProcessEnv =
     enabled.push({ ...factories[id as keyof typeof factories](), ...(id === 'mail' ? { aliases: ['courrier'] } : {}),
       normalizeText: (text: string) => frenchCommand(id, text) });
   }
-  return new ModuleRegistry(enabled, mentionAssistant(readQuestionConfig(env)));
+  return new ModuleRegistry(enabled, mentionAssistant(readQuestionConfig(env)), tablePanels);
 }

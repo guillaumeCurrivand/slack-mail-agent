@@ -6,18 +6,18 @@ Déployez le commit qui contient [Connexion](connexion.md), puis ajoutez `connex
 
 Après le redémarrage, envoyez `connexion` en DM. Vérifiez les états pour votre compte et ouvrez Gmail ou ClickUp avec **Ouvrir**. Le module propriétaire doit afficher son écran de gestion et demander sa confirmation habituelle avant une déconnexion.
 
-### Activation du pilote du tableau interactif
+## Activation des tableaux interactifs
 
-Déployez le commit du pilote sur `main`. Dans les réglages de l’app Slack Mayassistant, activez **Work Object Previews** pour le type **Item**, ajoutez le domaine HTTPS de `PUBLIC_URL` à la liste des domaines intégrables et abonnez l’app à l’événement bot `entity_details_requested`. Le manifeste contient cet événement. Le pilote publie lui-même la carte Work Object. La configuration des aperçus de liens partagés se gère séparément. [Documentation Slack](https://docs.slack.dev/messaging/work-objects-embeds/)
+Déployez le commit sur `main`. Dans les réglages de l’app Slack Mayassistant, activez **Work Object Previews** pour le type **Item**, ajoutez le domaine HTTPS de `PUBLIC_URL` à la liste des domaines intégrables et abonnez l’app à l’événement bot `entity_details_requested`. Si Connexion a déjà été configuré, ces réglages couvrent tous les tableaux. Le manifeste contient cet événement. [Documentation Slack](https://docs.slack.dev/messaging/work-objects-embeds/)
 
-Gardez `connexion` dans `ENABLED_MODULES`. Le pilote réutilise l’origine HTTPS, le jeton du bot, le secret de signature Slack et le stockage de navigation existants. Aucune autre variable d’environnement ni migration manuelle ne sont nécessaires. En cas de déploiement manuel, utilisez le script serveur qui sauvegarde la base et vérifie le démarrage.
+Les tableaux réutilisent l’origine HTTPS, le jeton du bot, le secret de signature Slack et le stockage de navigation existants. Aucune nouvelle variable d’environnement, permission Slack ou migration manuelle n’est nécessaire. En cas de déploiement manuel, utilisez le script serveur qui sauvegarde la base et vérifie le démarrage.
 
 ```sh
 cd /opt/slack-mail-agent
 bash scripts/deploy.sh
 ```
 
-En DM, envoyez `connexion tableau`, ouvrez la carte, puis vérifiez une adresse longue, le filtre **Accès** et un bouton **Ouvrir**. Le module propriétaire doit s’ouvrir dans ce DM et conserver ses confirmations. Vérifiez aussi qu’un second utilisateur reçoit uniquement ses propres comptes et que `connexion` ouvre toujours le tableau natif.
+Rouvrez une liste et choisissez **Ouvrir le tableau interactif**, puis ouvrez la carte. Vérifiez une valeur longue, la recherche et une action par ligne. Dans ClickUp, une action de sélection des statuts doit ramener à la page native et attendre le clic Slack. Dans un canal Développement autorisé, vérifiez que la carte reste dans le fil d’origine et qu’un autre utilisateur doit ouvrir son propre tableau. Vérifiez aussi le raccourci `connexion tableau` en DM si le module Connexion est actif.
 
 ## Activation du module Factures
 

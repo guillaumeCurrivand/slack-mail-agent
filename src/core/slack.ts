@@ -9,13 +9,14 @@ export const mapRowActions = (row: RowActions, map: (button: Button) => Button):
 export type MessageTable = { columns: string[]; rows: TableCell[][]; literalText?: boolean; rowButtons?: RowActions[]; rowButtonColumn?: string | string[]; rowButtonFallback?: string };
 export type MessageSelect = { label: string; action: string; options: Array<{ label: string; value: string }> };
 export type WorkObject = { id: string; type: string; url: string; title: string };
+export type TableSource = { id: string; timestamp: string; revision: string; thread?: string };
 export const workObjectMetadata = (object: WorkObject, previewUrl?: string) => ({
   entity_type: 'slack#/entities/item', url: object.url, external_ref: { id: object.id, type: object.type },
   entity_payload: { attributes: { title: { text: object.title }, product_name: 'Mayassistant',
     full_size_preview: { is_supported: true, mime_type: 'application/vnd.slack-embed', ...(previewUrl ? { preview_url: previewUrl } : {}) },
   } },
 });
-export type AgentMessage = { kind?: string; text: string; buttons?: Button[]; buttonPaging?: boolean; resourceLinks?: Array<{ label: string; url: string }>; table?: MessageTable; tablePaging?: boolean; tableView?: 'wrapped' | 'compact'; selects?: MessageSelect[]; workObject?: WorkObject };
+export type AgentMessage = { kind?: string; text: string; buttons?: Button[]; buttonPaging?: boolean; resourceLinks?: Array<{ label: string; url: string }>; table?: MessageTable; tablePaging?: boolean; tableView?: 'wrapped' | 'compact'; selects?: MessageSelect[]; workObject?: WorkObject; tableSource?: TableSource; tableChannelModule?: string };
 export const WRAPPED_TABLE_LIMIT = 10_000;
 export const validResourceUrl = (value: string) => {
   try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !/[\s<>\\]/.test(value); }
@@ -45,6 +46,7 @@ const navigationOrder = (button: Button) => {
   return 2;
 };
 export interface Messenger {
+  tablePanels?: boolean;
   replyTarget?(actor: Actor): { id: string; timestamp: string } | undefined;
   prepare?(message: AgentMessage): AgentMessage;
   send(actor: Actor, message: AgentMessage): Promise<void>;
@@ -139,6 +141,19 @@ function linkedParts(text: string, bold = false): RichTextPart[] {
   return parts.length ? parts : [{ type: 'text', text: text || ' ' }];
 }
 
+function tableCellParts(cell: TableCell, literalText?: boolean): RichTextPart[] {
+  if (typeof cell === 'string') return literalText ? [{ type: 'text', text: cell || ' ' }] : linkedParts(cell);
+  return cell.flatMap(part => part.url && validResourceUrl(part.url)
+    ? [{ type: 'link', text: part.text, url: part.url }] : linkedParts(part.text));
+}
+
+export function embeddedTableCell(cell: TableCell, literalText?: boolean): TableCell {
+  if (typeof cell === 'string' && literalText) return cell;
+  const parts = tableCellParts(cell, literalText);
+  return parts.some(part => part.type === 'link') ? parts.map(part => part.type === 'link'
+    ? { text: part.text ?? part.url, url: part.url } : { text: part.text }) : cellText(cell);
+}
+
 function cardBody(_kind: string, text: string) {
   const lines = text.split('\n');
   return { type: 'rich_text', elements: lines.map(line => {
@@ -184,8 +199,11 @@ export class Slack implements Messenger {
   private async deliver(actor: { channel: string; thread?: string }, message: AgentMessage, timestamp?: string, thread = !timestamp ? actor.thread : undefined) {
     if (thread && !/^\d+\.\d+$/.test(thread)) throw new SlackDeliveryRejected('Invalid thread.');
     if (message.workObject) {
-      if (timestamp || thread || !/^D[A-Z0-9]+$/.test(actor.channel)) throw new SlackDeliveryRejected('A private Work Object must start a new DM message.');
+      const dm = /^D[A-Z0-9]+$/.test(actor.channel) && !thread;
+      const channelTable = /^[CG][A-Z0-9]+$/.test(actor.channel) && thread && message.tableSource;
+      if (timestamp || (!dm && !channelTable)) throw new SlackDeliveryRejected('Invalid Work Object destination.');
       return this.chat('chat.postMessage', { channel: actor.channel, text: escapeSlack(message.text),
+        ...(thread ? { thread_ts: thread } : {}),
         metadata: { entities: [workObjectMetadata(message.workObject)] } });
     }
     const text = message.kind ? message.text : sanitizeReply(message.text);
@@ -261,12 +279,8 @@ export class Slack implements Messenger {
       const body = cardBlocks.filter(block => !['actions', 'divider'].includes(block.type));
       if (message.kind) blocks.splice(0);
       if (message.kind) blocks.push({ type: 'container', title: { type: 'plain_text', text: message.kind.slice(0, 150) }, width: 'full', has_header_divider: true, child_blocks: body });
-      const cellParts = (cell: TableCell): RichTextPart[] => typeof cell === 'string'
-        ? table.literalText ? [{ type: 'text', text: cell || ' ' }] : linkedParts(cell)
-        : cell.flatMap(part => part.url && validResourceUrl(part.url)
-          ? [{ type: 'link', text: part.text, url: part.url }] : linkedParts(part.text));
       const cellBlock = (cell: TableCell) => {
-        const parts = cellParts(cell);
+        const parts = tableCellParts(cell, table.literalText);
         return parts.some(part => part.type === 'link') ? { type: 'rich_text', elements: [{ type: 'rich_text_section', elements: parts }] } : { type: 'raw_text', text: cellText(cell) || ' ' };
       };
       const rowButton = (button: Button, row: number, column: number) => {
