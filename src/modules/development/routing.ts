@@ -33,7 +33,6 @@ export class DevelopmentRouting {
       const rows = routes.slice(index * 8, (index + 1) * 8);
       return { kind: 'Tickets et dépôts', text: rows.length ? `Page ${index + 1}. Ouvrez un ticket pour choisir ses dépôts ou consulter son affectation.` : 'Aucun ticket partagé enregistré. Publiez son lien dans le canal commun, ou passez-le à Ready for AI dans ClickUp. Il attendra votre choix avant tout travail.',
         ...(rows.length ? { table: { columns: ['Ticket', 'Dépôts'], rows: rows.map(r => [r.snapshot.name, r.selected?.map(p => p.name).join(', ') || 'Aucun']),
-          rowButtonColumn: 'Actions', rowButtonFallback: 'Ouvrez development menu dans un client Slack récent.',
           rowButtons: rows.map(r => ({ label: r.selected ? 'Affecté — gérer' : 'À affecter', action: 'routing_open', value: r.ticket, bound: true })) } } : {}),
         links: [...(index ? [{ label: 'Précédent', page: `routes_${index - 1}` }] : []), ...((index + 1) * 8 < routes.length ? [{ label: 'Suivant', page: `routes_${index + 1}` }] : []), { label: 'Actualiser', page }, { label: 'Retour aux projets', page: 'projects_0' }] };
     }
@@ -59,7 +58,7 @@ export class DevelopmentRouting {
       resourceLinks: [{ label: 'Ouvrir le ticket ClickUp', url: route.snapshot.url }],
       ...(assigned.length || treatments.table ? { table: {
         columns: ['Dépôt', 'Type', 'Mis à jour'], rows: [...assigned.map(p => [[{ text: p.name + ' — ' + p.repository, url: p.repository }], 'Dépôt confirmé', '—']), ...(treatments.table?.rows ?? [])],
-        rowButtons: [...tracks, ...(treatments.table?.rowButtons ?? [])], rowButtonFallback: 'Ouvrez le ticket dans un client Slack récent.',
+        rowButtons: [...tracks, ...(treatments.table?.rowButtons ?? [])],
       } } : {}),
       buttons: [...(blocked ? [] : [{ label: selected ? 'Modifier les dépôts' : 'Choisir les dépôts', action: 'routing_begin', value: route.ticket, bound: true }]), ...(treatments.buttons ?? [])],
       links: [{ label: 'Traitements du ticket', page: `route_runs_${route.ticket}_0` }, { label: 'Actualiser', page }, ...back] };
@@ -70,8 +69,7 @@ export class DevelopmentRouting {
     const visible = proposal.candidates.slice(page * 5, (page + 1) * 5);
     return { kind: 'Choisir les dépôts', text: `Sélectionnez un ou plusieurs dépôts du projet avec Ajouter/Retirer, puis vérifiez votre choix.\nPage ${page + 1}/${pages} · ${proposal.selected.length} dépôts sélectionnés.`,
       table: { columns: ['Dépôt', 'URL', 'État'], rows: visible.map(p => [p.name, p.repository, p.enabled ? selectedDestination(proposal.selected, p) ? 'Sélectionné' : 'Non sélectionné' : 'Suspendu']),
-        rowButtons: visible.map(p => p.enabled ? { label: `${selectedDestination(proposal.selected, p) ? 'Retirer' : 'Ajouter'} ${p.name}`, action: selectedDestination(proposal.selected, p) ? 'routing_remove' : 'routing_add', value: `${proposal.id}|${destinationKey(p)}`, bound: true } : null),
-        rowButtonFallback: 'Ouvrez development menu dans un client Slack récent.' },
+        rowButtons: visible.map(p => p.enabled ? { label: `${selectedDestination(proposal.selected, p) ? 'Retirer' : 'Ajouter'} ${p.name}`, action: selectedDestination(proposal.selected, p) ? 'routing_remove' : 'routing_add', value: `${proposal.id}|${destinationKey(p)}`, bound: true } : null) },
       buttons: [
         ...(page ? [{ label: 'Précédent', action: 'routing_page', value: `${proposal.id}|${page - 1}`, bound: true }] : []),
         ...(page + 1 < pages ? [{ label: 'Suivant', action: 'routing_page', value: `${proposal.id}|${page + 1}`, bound: true }] : []),

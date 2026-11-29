@@ -25,7 +25,7 @@ export function createModules(config: Config, sql: Sql, env: NodeJS.ProcessEnv =
   const enabled: AssistantModule[] = [];
   const tablePanels = createTablePanels(config, sql, id => enabled.find(module => module.id === id));
   const factories = {
-    connexion: () => createConnexionModule(config.SLACK_TEAM_ID, () => enabled, tablePanels),
+    connexion: () => createConnexionModule(config.SLACK_TEAM_ID, () => enabled),
     hyperdx: () => createHyperdxModule(readHyperdxConfig(env), config.SLACK_TEAM_ID, config.SLACK_BOT_TOKEN),
     factures: () => {
       const courrier = config.enabledModules.includes('mail') ? createMailFacturesSource(readMailConfig(env)) : undefined;

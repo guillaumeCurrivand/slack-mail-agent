@@ -29,7 +29,7 @@ export function createServer(config: { SLACK_SIGNING_SECRET: string; SLACK_TEAM_
           typeof event.external_ref?.id !== 'string' || typeof event.entity_url !== 'string' || event.entity_url.length > 1000 ||
           typeof event.trigger_id !== 'string' || !event.trigger_id || event.trigger_id.length > 300 ||
           typeof body.event_id !== 'string' || !/^[a-z0-9_-]{1,120}$/i.test(body.event_id)) return reply.code(403).send();
-      await panels.open({ team: body.team_id, user: event.user, channel: event.channel }, type, {
+      await panels.open({ team: body.team_id, user: event.user, channel: event.channel }, {
         id: event.external_ref.id, url: event.entity_url, trigger: event.trigger_id, timestamp: event.message_ts, eventId: body.event_id,
       });
       return { ok: true };

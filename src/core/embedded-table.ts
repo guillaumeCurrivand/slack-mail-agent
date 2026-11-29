@@ -60,7 +60,7 @@ export function embeddedTablePage(nonce: string, apiPath: string): string {
           headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify({ row, action }) });
         if (!response.ok) throw new Error(String(response.status));
         status.textContent = direct ? 'Écran demandé. Retrouvez-le dans votre conversation Slack.'
-          : 'Retrouvez les actions de cette ligne dans le tableau d’origine, dans Slack.';
+          : 'Retrouvez les actions de cette ligne dans le message d’origine, dans Slack.';
       } catch (error) {
         activated.delete(key);
         button.disabled = false;

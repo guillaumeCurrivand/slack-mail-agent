@@ -45,7 +45,7 @@ export function createYousignModule(config: YousignConfig, database: Database, d
       ...(visible.length ? { table: { columns: ['Canal', 'Notification', 'État', 'Détails'], rows: visible.map(row => [
         `#${names.get(row.channel_id)}`, `${row.summary.request ?? row.summary.resource ?? row.summary.name}\n${row.summary.name}\nÉvénement : ${formatDate(row.summary.time)}`, labels[row.status] ?? 'Indisponible',
         [`Reçu : ${formatDate(row.created_at)}`, row.cause ? causes[row.cause] : '', row.status === 'queued' && row.cause ? `Prochain essai : ${formatDate(row.next_at)}` : ''].filter(Boolean).join('\n'),
-      ]), rowButtonColumn: 'Action', rowButtonFallback: 'Ouvrez yousign statut dans un client Slack récent.',
+      ]),
       rowButtons: visible.map(row => ['uncertain', 'failed'].includes(row.status) ? { label: row.status === 'uncertain' ? 'Examiner' : 'Réessayer', action: row.status === 'uncertain' ? 'review' : 'retry', value: row.status === 'uncertain' ? row.id : `${row.id}|${row.attempts}` } : null) } } : {}), text: [notice,
       received ? `Dernière réception authentifiée : ${formatDate(received)}` : 'Aucun événement reçu. Vérifiez la destination du webhook existant si nécessaire.',
       'Historique de 30 jours, limité aux canaux accessibles. Les envois connus comme non livrés sont repris automatiquement ; les livraisons incertaines nécessitent un examen. Les alertes opérationnelles sont privées.',

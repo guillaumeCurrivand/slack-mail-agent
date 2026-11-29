@@ -1,75 +1,67 @@
-import { tableBlocks, validLayoutFallbacks, wrappedTableRows } from './slack-blocks.js';
+import { listedRows, savedRowsBlock } from './slack-blocks.js';
 import { expect, it } from 'vitest';
 import { Slack, type AgentMessage } from '../src/core/slack.js';
 
 const actor = { team: 'TTEAM', user: 'UALICE', channel: 'DALICE' };
 
-it.each(['post', 'update'])('delivers %s tables with only stable block types in layout fallbacks', async mode => {
-  const slack = new Slack('fake', (async (_url, options) => {
+it.each(['post', 'update'])('delivers %s fallback rows and their native controls', async mode => {
+  const slack = new Slack('fake', async (_url, options) => {
     const body = JSON.parse(String(options?.body));
-    return Response.json(validLayoutFallbacks(body.blocks) ? { ok: true } : { ok: false, error: 'invalid_blocks' });
-  }) as typeof fetch);
-  const message: AgentMessage = { kind: 'Projets', text: 'Choisissez un projet', tableView: 'compact', table: { columns: ['Projet'], rows: [['Alpha']],
+    expect(body.blocks.map((block: any) => block.type)).toEqual(['container', 'rich_text', 'context', 'actions']);
+    expect(listedRows(body.blocks)[0]?.fields).toEqual({ Projet: 'Alpha' });
+    return Response.json({ ok: true });
+  });
+  const message: AgentMessage = { kind: 'Projets', text: 'Choisissez un projet', table: { columns: ['Projet'], rows: [['Alpha']],
     rowButtons: [{ label: 'Ouvrir', action: 'core:navigate', value: 'bound|project' }] } };
   await expect(mode === 'post' ? slack.send(actor, message) : slack.update(actor, '123.456', message)).resolves.toBeUndefined();
 });
 
-it('preserves every row in compatibility text for tables beyond legacy table limits', async () => {
-  const rows = Array.from({ length: 200 }, (_, index) => [`${index}: ${'x'.repeat(60)}`]);
-  const body = await post({ kind: 'Longue liste', text: '', tableView: 'compact', table: { columns: ['Valeur'], rows } });
-  expect(validLayoutFallbacks(body.blocks)).toBe(true);
-  const fallback = body.blocks[1].fallback[0];
-  expect(fallback.type).toBe('rich_text');
-  expect(fallback.elements.slice(1).map((row: any) => row.elements[0].text)).toEqual(rows.map(row => row[0]));
+it('preserves every row in a full native fallback page', async () => {
+  const rows = Array.from({ length: 99 }, (_, index) => [`${index}: ${'x'.repeat(60)}`]);
+  const body = await post({ kind: 'Longue liste', text: '', table: { columns: ['Valeur'], rows } });
+  expect(listedRows(body.blocks).map(row => row.fields.Valeur)).toEqual(rows.map(row => row[0]));
 });
 
-it('keeps data tables outside containers, links displayed web destinations and rejects oversized tables before delivery', async () => {
-  const body = await post({ kind: 'Inventory', text: 'Current records', tableView: 'compact', table: { columns: ["Nom", "Liens"], rows: [['Literal <@UBOB>', [{ text: 'Documentation', url: 'https://example.com/docs' }, { text: 'Unsafe', url: 'javascript:alert(1)' }, { text: 'Credentials', url: 'https://user:secret@example.com/' }]]] }, buttons: [{ label: "Retour", action: 'core:navigate', value: 'bound|main' }] });
-  expect(body.blocks.map((block: any) => block.type)).toEqual(['container', 'layout', 'container']);
-  expect(body.blocks[1].rows).toHaveLength(1);
-  expect(body.blocks[1].rows[0].items).toHaveLength(1);
-  expect(body.blocks[1].rows[0].items[0].width).toBe('wide');
-  expect(body.blocks[1].rows[0].items[0].horizontal_alignment).toBeUndefined();
-  expect(body.blocks[1].fallback[0].type).toBe('rich_text');
-  expect(body.blocks[1].fallback[0].elements[1].elements).toContainEqual({ type: 'text', text: 'Literal <@UBOB>' });
-  expect(body.blocks[1].fallback[0].elements[1].elements).toContainEqual({ type: 'link', text: 'Documentation', url: 'https://example.com/docs' });
+it('links safe destinations in fallback rows and rejects oversized messages before delivery', async () => {
+  const body = await post({ kind: 'Inventory', text: 'Current records', table: { columns: ["Nom", "Liens"], rows: [['Literal <@UBOB>', [{ text: 'Documentation', url: 'https://example.com/docs' }, { text: 'Unsafe', url: 'javascript:alert(1)' }, { text: 'Credentials', url: 'https://user:secret@example.com/' }]]] }, buttons: [{ label: "Retour", action: 'core:navigate', value: 'bound|main' }] });
+  expect(body.blocks.map((block: any) => block.type)).toEqual(['container', 'rich_text', 'container']);
   expect(body.blocks[0].child_blocks.every((block: any) => block.type !== 'actions')).toBe(true);
-  expect(tableBlocks(body.blocks)[1].rows[1][0]).toEqual({ type: 'raw_text', text: 'Literal <@UBOB>' });
-  expect(tableBlocks(body.blocks)[1].rows[1][1].elements[0].elements).toEqual([{ type: 'link', text: 'Documentation', url: 'https://example.com/docs' }, { type: 'text', text: 'Unsafe' }, { type: 'text', text: 'Credentials' }]);
+  const parts = savedRowsBlock(body.blocks).elements[0].elements;
+  expect(parts).toContainEqual({ type: 'text', text: 'Literal <@UBOB>' });
+  expect(parts.filter((part: any) => part.type === 'link')).toEqual([{ type: 'link', text: 'Documentation', url: 'https://example.com/docs' }]);
+  expect(parts).toContainEqual({ type: 'text', text: 'Unsafe' });
+  expect(parts).toContainEqual({ type: 'text', text: 'Credentials' });
   const sent: unknown[] = [];
   const slack = new Slack('token', (async () => { sent.push(true); return Response.json({ ok: true }); }) as typeof fetch);
-  await expect(slack.send(actor, { kind: 'Inventory', text: '', table: { columns: ["Nom"], rows: [['x'.repeat(10_000)]] } })).rejects.toThrow('exceeds Slack limits');
+  await expect(slack.send(actor, { kind: 'Inventory', text: '', table: { columns: ["Nom"], rows: [['x'.repeat(10_000)]] } })).rejects.toThrow('exceed Slack limits');
   expect(sent).toHaveLength(0);
 });
 
-it('renders labelled table toggles and non-interactive rows with consistent columns and client fallback', async () => {
-  const body = await post({ kind: 'Statuts', text: 'Filtre', tableView: 'compact', table: {
+it('renders labeled row toggles and preserves rows without controls', async () => {
+  const body = await post({ kind: 'Statuts', text: 'Filtre', table: {
     columns: ['Statut', 'Inclus'], rows: [['Active', 'Oui'], ['Absent', 'Non']],
     rowButtons: [{ label: '☑ Retirer', action: 'clickup:status_remove', value: 'bound|editor|0|choice' }, null],
-    rowButtonColumn: 'Sélection', rowButtonFallback: 'Ouvrez clickup statuts dans un client Slack récent',
   } });
-  const table = tableBlocks(body.blocks).find((block: any) => block.type === 'data_table');
-  expect(table.rows.map((row: any[]) => row.length)).toEqual([3, 3, 3]);
-  expect(table.rows[0][2].text).toBe('Sélection');
-  expect(table.rows[1][2]).toEqual({ type: 'action_cell', element: {
+  const rows = listedRows(body.blocks);
+  expect(rows.map(row => row.fields.Inclus)).toEqual(['Oui', 'Non']);
+  expect(rows[0]!.actions).toEqual([{
     type: 'button', text: { type: 'plain_text', text: '☑ Retirer' }, action_id: 'clickup:status_remove~button-0', value: 'bound|editor|0|choice',
-  }, fallback: { type: 'raw_text', text: 'Ouvrez clickup statuts dans un client Slack récent' } });
-  expect(table.rows[2][2]).toEqual({ type: 'raw_text', text: '—' });
-  expect(body.blocks[1].fallback[0].elements[1].elements).toContainEqual({ type: 'text', text: 'Ouvrez clickup statuts dans un client Slack récent' });
+  }]);
+  expect(rows[1]!.actions).toEqual([]);
 });
 
 it('keeps both decisions beside one literal mail subject and leaves completed rows read-only', async () => {
   const subject = '[Review](https://example.com/untrusted)';
   const body = await post({ kind: 'Détails', text: '', table: {
     columns: ['Objet'], rows: [[subject], ['Terminé']], literalText: true,
-    rowButtonColumn: ['Inclure', 'Laisser'], rowButtons: [[
+    rowButtons: [[
       { label: 'Inclure', action: 'mail:accept_item', value: 'proposal-1' },
       { label: 'Laisser', action: 'mail:skip_item', value: 'proposal-1' },
     ], null],
   } });
-  const rows = wrappedTableRows(body.blocks);
+  const rows = listedRows(body.blocks);
   expect(rows.map(row => row.fields.Objet)).toEqual([subject, 'Terminé']);
-  expect(body.blocks[1].rows[1][0]).toEqual({ type: 'raw_text', text: subject });
+  expect(savedRowsBlock(body.blocks).elements[0].elements).toContainEqual({ type: 'text', text: subject });
   expect(rows[0]!.actions.map(action => [action.action_id, action.value])).toEqual([
     ['mail:accept_item~button-0', 'proposal-1'], ['mail:skip_item~button-1', 'proposal-1'],
   ]);
@@ -196,7 +188,7 @@ it('marks structural navigation without marking page choices or changing action 
   const table = await post({ kind: 'Inventaire', text: 'Fiches', table: {
     columns: ['Nom'], rows: [['Alpha']], rowButtons: [{ label: 'Ouvrir', action: 'core:navigate', value: 'bound|alpha' }],
   } });
-  expect(wrappedTableRows(table.blocks)[0]?.actions[0].text.text).toBe('Ouvrir');
+  expect(listedRows(table.blocks)[0]?.actions[0].text.text).toBe('Ouvrir');
 });
 
 it.each(['Connexion', 'Connect'])('makes all displayed %s URLs clickable', async kind => {

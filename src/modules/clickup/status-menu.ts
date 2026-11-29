@@ -33,7 +33,7 @@ export function statusPage(editor: StatusEditor, requestedPage = 0, notice = '')
   return { kind: 'Statuts ClickUp', bindButtons: true, buttons,
     ...(visible.length ? { table: { columns: ['Statut', 'Inclus', 'Disponibilité'],
       rows: visible.map(choice => [choice.name, selected.has(choice.name) ? 'Oui' : 'Non', choice.available ? 'Disponible' : catalogue.complete ? 'Indisponible' : 'Non vérifié']),
-      rowButtons, rowButtonColumn: 'Sélection', rowButtonFallback: 'Ouvrez clickup statuts dans un client Slack récent',
+      rowButtons,
     } } : {}), text: [
     notice, filter.mode === 'default' ? `Filtre par défaut : ${filterSummary(filter)}.` : `Sélection personnelle : ${formatNumber(names.length)} statuts.`,
     '☑ Retirer exclut un statut ; ☐ Ajouter l’inclut. Chaque modification est enregistrée automatiquement. Ce sélecteur expire après 30 minutes.',

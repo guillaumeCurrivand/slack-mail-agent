@@ -1,14 +1,12 @@
 import type { Actor } from '../../core/identity.js';
 import type { AssistantModule } from '../../core/modules.js';
-import { boundMenuTarget, type MenuPage } from '../../core/navigation.js';
-import { SlackDeliveryRejected } from '../../core/slack.js';
+import type { MenuPage } from '../../core/navigation.js';
 import type { Sql } from '../../core/store.js';
-import type { createTablePanels } from '../../core/table-panels.js';
 
 const description = 'Consulter et gérer vos connexions externes';
 const guide = 'Envoyez connexion dans votre DM avec Mayassistant ou choisissez Connexion dans le menu. Le tableau affiche les états enregistrés pour vos comptes et les intégrations d’équipe accessibles. Ouvrir renvoie vers l’écran du module concerné, qui gère l’autorisation, les confirmations et le retrait. Actualiser relit les états enregistrés. Le tableau ne lance ni requête chez les fournisseurs ni appel à l’IA.';
 
-export function createConnexionModule(team: string, modules: () => readonly AssistantModule[], panel?: Pick<ReturnType<typeof createTablePanels>, 'launchConnexion'>): AssistantModule {
+export function createConnexionModule(team: string, modules: () => readonly AssistantModule[]): AssistantModule {
   async function dashboard(actor: Actor, sql: Sql): Promise<MenuPage> {
     if (actor.team !== team || !/^D[A-Z0-9]+$/.test(actor.channel)) return { kind: 'Connexion', text: 'Ouvrez Connexion en message privé.' };
     const sources = modules().filter(module => module.connections);
@@ -23,7 +21,6 @@ export function createConnexionModule(team: string, modules: () => readonly Assi
       table: {
         columns: ['Application', 'Accès', 'État enregistré', 'Compte'], literalText: true,
         rows: entries.map(({ item }) => [item.name, item.scope === 'personal' ? 'Personnel' : 'Équipe', item.status, item.account ?? '']),
-        rowButtonColumn: 'Actions',
         rowButtons: entries.map(({ destination }) => ({ label: 'Ouvrir', action: 'core:navigate', value: destination, bound: true })),
       },
     };
@@ -31,23 +28,9 @@ export function createConnexionModule(team: string, modules: () => readonly Assi
 
   return {
     id: 'connexion', name: 'Connexion', aliases: ['connexions'], description,
-    help: { text: panel ? `${guide} Pour ouvrir le tableau interactif, envoyez connexion tableau.` : guide },
+    help: { text: guide },
     menu: (actor, _page, { sql }) => dashboard(actor, sql),
-    ...(panel ? { menuActions: ['open_panel'] } : {}),
-    async handle(actor, payload, eventId, { sql, messenger }) {
-      const openPanel = panel && ((payload.type === 'text' && payload.text === 'tableau') ||
-        (payload.type === 'menu_action' && payload.action === 'open_panel' &&
-          (await boundMenuTarget(sql, actor, payload.value, payload.timestamp))?.value === 'tableau'));
-      if (openPanel) {
-        const page = await dashboard(actor, sql);
-        if (!page.table) return messenger.send(actor, page);
-        try { await panel.launchConnexion(actor, eventId, page, sql, messenger); }
-        catch (error) {
-          if (!(error instanceof SlackDeliveryRejected) || !['invalid_metadata_format', 'invalid_metadata_schema', 'missing_scope'].includes(error.code ?? '')) throw error;
-          await messenger.send(actor, { ...page, text: `Slack n’a pas accepté la carte interactive. ${page.text}` });
-        }
-        return;
-      }
+    async handle(actor, payload, _eventId, { sql, messenger }) {
       if (payload.type !== 'text') return;
       if (payload.text !== 'menu') return messenger.send(actor, { kind: 'Connexion', text: guide });
       await messenger.send(actor, await dashboard(actor, sql));

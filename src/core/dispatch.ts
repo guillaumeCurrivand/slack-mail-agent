@@ -22,7 +22,6 @@ export async function dispatchJob(sql: Sql, options: RuntimeOptions, modules: Mo
     "SELECT id,timestamp FROM core_navigation_menus WHERE owner=$1 AND channel=$2 AND timestamp=$3 AND created_at>=now()-interval '30 days'",
     [ownerKey(actor), actor.channel, job.payload.timestamp])).rows[0];
   const replies: Messenger = Object.create(messenger) as Messenger;
-  replies.tablePanels = !!modules.tablePanels;
   const panels = modules.tablePanels;
   if (panels && messenger.supportsDefaultTablePanels) {
     replies.publishTablePanel = (recipient, eventId, target) => panels.publish(recipient, eventId, sql, replies, target);

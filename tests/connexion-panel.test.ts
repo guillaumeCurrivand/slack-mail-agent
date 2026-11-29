@@ -12,8 +12,9 @@ import { Slack } from '../src/core/slack.js';
 import { coreSchema, JobStore } from '../src/core/store.js';
 import { createConnexionModule } from '../src/modules/connexion/index.js';
 import { createTablePanels } from '../src/core/table-panels.js';
+import { savedRowsBlock } from './slack-blocks.js';
 
-it('publishes the Connexion Work Object by default and restores the native table on request or rejection', async () => {
+it('publishes the Connexion Work Object by default and restores the text fallback on request or rejection', async () => {
   const db = new PGlite();
   const sql = { query: (text: string, values?: unknown[]) => db.query(text, values) };
   await db.exec(coreSchema);
@@ -43,7 +44,7 @@ it('publishes the Connexion Work Object by default and restores the native table
     handle: vi.fn(),
   };
   const panel = createTablePanels(config, sql, id => id === 'connexion' ? connexion : id === 'source' ? owner : undefined, fetcher);
-  const connexion = { ...createConnexionModule(config.SLACK_TEAM_ID, () => [owner], panel), normalizeText: (text: string) => frenchCommand('connexion', text) };
+  const connexion = { ...createConnexionModule(config.SLACK_TEAM_ID, () => [owner]), normalizeText: (text: string) => frenchCommand('connexion', text) };
   const registry = new ModuleRegistry([connexion, owner], undefined, panel);
   const app = createServer(config, new JobStore(sql), registry), slack = new Slack(config.SLACK_BOT_TOKEN, fetcher, true);
   async function signed(path: string, raw: string, contentType = 'application/json', valid = true) {
@@ -67,9 +68,9 @@ it('publishes the Connexion Work Object by default and restores the native table
     await drain();
     const menu = posts[0]!;
     expect(posts).toHaveLength(2);
-    expect(menu.blocks!.some(block => block.type === 'table')).toBe(false);
+    expect(savedRowsBlock(menu.blocks!)).toBeUndefined();
     const buttons = menu.blocks!.flatMap(block => block.child_blocks ?? []).flatMap(block => block.elements ?? []);
-    const native = buttons.find(item => item.text?.text.includes('Tableau Slack'));
+    const native = buttons.find(item => item.text?.text.includes('Voir la liste dans Slack'));
     expect(native?.action_id).toMatch(/^core:controls~/);
     expect(buttons.some(item => item.action_id?.startsWith('core:table_panel~'))).toBe(false);
     const card = posts[1]!, entity = card.metadata.entities[0];
@@ -128,11 +129,11 @@ it('publishes the Connexion Work Object by default and restores the native table
     await click(native, menu);
     expect(posts).toHaveLength(3);
     expect(updates.at(-1).ts).toBe(menu.ts);
-    expect(updates.at(-1).blocks.some((block: any) => block.type === 'table')).toBe(true);
+    expect(savedRowsBlock(updates.at(-1).blocks)).toBeDefined();
     const nativeControls = updates.at(-1).blocks.flatMap((block: any) => block.child_blocks ?? []).flatMap((block: any) => block.elements ?? []);
     await click(nativeControls.find((item: any) => item.text?.text === 'Actualiser'), menu);
     expect(updates.at(-1).ts).toBe(menu.ts);
-    expect(updates.at(-1).blocks.some((block: any) => block.type === 'table')).toBe(false);
+    expect(savedRowsBlock(updates.at(-1).blocks)).toBeUndefined();
     expect(posts).toHaveLength(4);
     expect(posts[3]!.metadata.entities[0].external_ref.type).toBe('mayassistant-table');
     await sql.query('DELETE FROM core_navigation_menus WHERE id=$1', [entity.external_ref.id]);
@@ -142,18 +143,19 @@ it('publishes the Connexion Work Object by default and restores the native table
     await drain();
     const legacy = posts.at(-1)!;
     const legacyEntity = legacy.metadata.entities[0];
-    expect(legacyEntity.external_ref.type).toBe('connexion-table');
+    expect(legacyEntity.external_ref.type).toBe('mayassistant-table');
     expect((await signed('/slack/events', JSON.stringify({ ...details, event_id: 'EvLegacyDetails', event: {
       ...details.event, message_ts: legacy.ts, external_ref: legacyEntity.external_ref, entity_url: legacyEntity.url,
     } }))).statusCode).toBe(200);
     const legacyPreview = new URL(previews.at(-1).metadata.entity_payload.attributes.full_size_preview.preview_url);
-    expect((await app.inject({ url: '/connexion/tableau/donnees', headers: { authorization: `Bearer ${legacyPreview.hash.slice(1)}` } })).json().filterColumn).toBe(1);
+    expect((await app.inject({ url: '/tableaux/donnees', headers: { authorization: `Bearer ${legacyPreview.hash.slice(1)}` } })).statusCode).toBe(200);
+    expect((await app.inject('/connexion/tableau/donnees')).statusCode).toBe(404);
 
     rejectCard = true;
     expect((await signed('/slack/events', JSON.stringify({ ...dm, event_id: 'EvFallback', event: { ...dm.event, ts: '123.09' } }))).statusCode).toBe(200);
     await drain();
     expect(updates.at(-1).ts).toBe(posts.at(-1)!.ts);
-    expect(updates.at(-1).blocks.some((block: any) => block.type === 'table')).toBe(true);
+    expect(savedRowsBlock(updates.at(-1).blocks)).toBeDefined();
   } finally { await app.close(); await db.close(); }
 });
 
@@ -214,9 +216,9 @@ it('opens a channel list without Connexion and reveals the original Slack page f
     await drain();
     const menu = posts[0];
     const launcher = menu.blocks.flatMap((block: any) => block.child_blocks ?? [])
-      .flatMap((block: any) => block.elements ?? []).find((item: any) => item.text?.text.includes('Tableau Slack'));
+      .flatMap((block: any) => block.elements ?? []).find((item: any) => item.text?.text.includes('Voir la liste dans Slack'));
     expect(launcher.action_id).toMatch(/^project:controls~/);
-    expect(menu.blocks.some((block: any) => block.type === 'table')).toBe(false);
+    expect(savedRowsBlock(menu.blocks)).toBeUndefined();
     const click = (user: string) => signed('/slack/actions', { type: 'block_actions', team: { id: actor.team }, user: { id: user },
       channel: { id: actor.channel }, message: { ts: menu.ts, thread_ts: actor.thread }, actions: [launcher] });
     expect((await click('UBOB')).statusCode).toBe(200);

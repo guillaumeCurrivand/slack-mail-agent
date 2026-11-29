@@ -258,8 +258,7 @@ export class Engine {
     return this.d.messenger.send(actor, { kind: 'Détails',
       text: [`Traitement ${escapeCardValue(id)} — page ${page + 1}/${Math.max(1, Math.ceil(run.items.length / 5))}`, run.language === 'fr' ? '' : retainedTextNotice,
         ...overflow, rows.length ? '' : 'Aucun message.'].filter(Boolean).join('\n\n'), buttons,
-      ...(rows.length ? { table: { columns, rows, literalText: true, ...(rowButtons.some(Boolean) ? { rowButtons, rowButtonColumn: ['Inclure', 'Laisser'],
-        rowButtonFallback: 'Ouvrez les détails du tri dans un client Slack récent.' } : {}) } } : {}) });
+      ...(rows.length ? { table: { columns, rows, literalText: true, ...(rowButtons.some(Boolean) ? { rowButtons } : {}) } } : {}) });
   }
   private async apply(actor: Actor, state: UserState, run: Run) {
     if (!['preview', 'applying'].includes(run.status)) return this.report(actor, state, run.id);

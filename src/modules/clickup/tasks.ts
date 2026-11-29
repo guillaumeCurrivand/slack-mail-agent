@@ -1,7 +1,7 @@
 import type { Actor } from '../../core/identity.js';
 import { formatDate, formatNumber } from '../../core/presentation.js';
 import type { MenuPage } from '../../core/navigation.js';
-import { WRAPPED_TABLE_LIMIT, type Button } from '../../core/slack.js';
+import { SLACK_ROW_TEXT_LIMIT, type Button } from '../../core/slack.js';
 import { ClickupAPI, ClickupError } from './api.js';
 import type { Connection, Scan, StatusFilter, Task } from './domain.js';
 import { ClickupStore } from './store.js';
@@ -58,7 +58,7 @@ export async function retrieveTasks(store: ClickupStore, api: ClickupAPI, actor:
 export async function taskPage(api: ClickupAPI, scan: Scan, connection: Connection, workspaceId: string, sourceId: string, requestedPage: number): Promise<MenuPage> {
   // Keep complete names and locations; use smaller pages when values are long.
   const pages: Task[][] = [[]];
-  const tableBudget = WRAPPED_TABLE_LIMIT - 500;
+  const tableBudget = SLACK_ROW_TEXT_LIMIT - 500;
   const rowSize = (task: Task) => task.name.length + task.url.length + task.status.length + task.priority.length + task.workspace.length + task.list.length + 80;
   let size = 0;
   for (const task of scan.tasks) {

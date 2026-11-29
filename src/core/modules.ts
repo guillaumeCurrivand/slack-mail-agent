@@ -172,7 +172,7 @@ export class ModuleRegistry {
     if (!channel && module.channelOnly) return context.messenger.send(actor, { kind: module.name, text: module.channelOnly });
     const namespace = (message: MenuPage) => namespaceMessage(message, module.id);
     let pagedMessageIndex = 0;
-    const messenger: Messenger = { prepare: namespace, tablePanels: context.messenger.tablePanels,
+    const messenger: Messenger = { prepare: namespace,
       publishTablePanel: context.messenger.publishTablePanel, replyTarget: context.messenger.replyTarget?.bind(context.messenger), send: (recipient, message) => {
       const prepared = namespace(message);
       if (context.messenger.post && context.messenger.update)

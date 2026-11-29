@@ -1,4 +1,4 @@
-import { tableBlocks, validLayoutFallbacks, wrappedTableRows } from './slack-blocks.js';
+import { listedRows } from './slack-blocks.js';
 import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
@@ -30,8 +30,8 @@ afterEach(() => vi.unstubAllGlobals());
 afterAll(async () => db.close());
 
 type Posted = { method: string; body: any; ts: string };
-function blocks(message: Posted) { return tableBlocks(message.body.blocks).flatMap((block: any) => block.type === 'container' ? [block, ...block.child_blocks] : [block]); }
-function buttons(message: Posted) { return blocks(message).flatMap((block: any) => block.type === 'actions' ? block.elements : block.type === 'data_table' ? block.rows.slice(1).flatMap((row: any[]) => row.filter(cell => cell.type === 'action_cell').map(cell => cell.element)) : []); }
+function blocks(message: Posted) { return message.body.blocks.flatMap((block: any) => block.type === 'container' ? [block, ...block.child_blocks] : [block]); }
+function buttons(message: Posted) { return blocks(message).flatMap((block: any) => block.type === 'actions' ? block.elements : []); }
 function title(message: Posted) { return message.body.blocks[0]?.title?.text; }
 function richParts(message: Posted) { return blocks(message).filter((block: any) => block.type === 'rich_text').flatMap((block: any) => block.elements.flatMap((section: any) => section.elements)); }
 function renderedText(message: Posted) { return richParts(message).map((part: any) => part.text ?? '').join(''); }
@@ -50,7 +50,6 @@ async function harness(overrides: NodeJS.ProcessEnv = env, additionalModules: As
     const outcome = failure; failure = undefined;
     if (outcome === 'reject') return Response.json({ ok: false, error: 'ratelimited' });
     const body = JSON.parse(String(options?.body)), ts = body.ts ?? `${Date.now()}.${messages.length + 1}`;
-    if (!validLayoutFallbacks(body.blocks)) return Response.json({ ok: false, error: 'invalid_blocks' });
     messages.push({ method, body, ts });
     if (outcome === 'uncertain') throw new Error('Connection lost after delivery');
     return Response.json({ ok: true, channel: body.channel, ts });
@@ -268,7 +267,7 @@ it('shows every enabled destination on the main menu without action paging', asy
 it('namespaces and binds module-menu table actions through signed dispatch', async () => {
   const fixture: AssistantModule = { id: 'table_fixture', name: 'Table fixture', description: 'Table controls', menuActions: ['toggle'],
     async menu() { return { kind: 'Table fixture', text: 'Choix', bindButtons: true,
-      table: { columns: ['Nom'], rows: [['Active']], rowButtons: [{ label: '☑ Retirer', action: 'toggle', value: 'Active' }], rowButtonColumn: 'Sélection' },
+      table: { columns: ['Nom'], rows: [['Active']], rowButtons: [{ label: '☑ Retirer', action: 'toggle', value: 'Active' }] },
     }; },
     async handle(actor, payload, eventId, context) {
       expect(payload.type).toBe('menu_action'); expect(payload.action).toBe('toggle');
@@ -280,19 +279,23 @@ it('namespaces and binds module-menu table actions through signed dispatch', asy
   const h = await harness(env, [fixture]);
   try {
     const menu = await h.dm('menu'), page = await h.click(menu, 'Table fixture');
-    const before = h.messages.length;
-    await h.click(page, 'Tableau compact', bob);
-    expect(h.messages).toHaveLength(before);
-    const [row] = wrappedTableRows(page.body.blocks);
+    const [row] = listedRows(page.body.blocks);
     expect(row!.fields).toEqual({ Nom: 'Active' });
     const control = row!.actions[0];
     expect(control.action_id).toMatch(/^table_fixture:toggle~button-\d+$/);
-    const compact = await h.click(page, 'Tableau compact');
-    expect(compact.ts).toBe(page.ts);
-    expect(tableBlocks(compact.body.blocks).find((block: any) => block.type === 'data_table').rows[1][1].element.value).toBe(control.value);
-    const expanded = await h.click(compact, 'Tableau avec retour à la ligne');
-    expect(expanded.ts).toBe(page.ts);
-    expect(wrappedTableRows(expanded.body.blocks)).toEqual([row]);
+    const before = h.messages.length;
+    const previousControl = async (actor: typeof alice) => {
+      const raw = new URLSearchParams({ payload: JSON.stringify({ type: 'block_actions', team: { id: actor.team }, user: { id: actor.user },
+        channel: { id: actor.channel }, message: { ts: page.ts }, actions: [{ action_id: 'core:controls', value: `${control.value.split('|')[0]}|0|0|compact` }],
+      }) }).toString();
+      expect((await h.post('/slack/actions', raw, 'application/x-www-form-urlencoded')).statusCode).toBe(200);
+      return h.drain();
+    };
+    await previousControl(bob);
+    expect(h.messages).toHaveLength(before);
+    const refreshed = await previousControl(alice);
+    expect(refreshed.ts).toBe(page.ts);
+    expect(listedRows(refreshed.body.blocks)).toEqual([row]);
     const raw = new URLSearchParams({ payload: JSON.stringify({ type: 'block_actions', team: { id: alice.team }, user: { id: alice.user }, channel: { id: alice.channel }, message: { ts: page.ts },
       actions: [{ action_id: control.action_id, value: control.value, action_ts: randomUUID() }],
     }) }).toString();
@@ -316,15 +319,15 @@ it('pages oversized tables in place without truncating values or losing row acti
   const h = await harness(env, [fixture]);
   try {
     const first = await h.click(await h.dm('menu'), 'Grande liste');
-    const second = await h.click(first, 'Tableau suivant');
-    const third = await h.click(second, 'Tableau suivant');
-    const last = await h.click(third, 'Tableau suivant');
+    const second = await h.click(first, 'Page suivante');
+    const third = await h.click(second, 'Page suivante');
+    const last = await h.click(third, 'Page suivante');
     const pages = [first, second, third, last];
     expect(pages.every(page => page.ts === first.ts)).toBe(true);
-    const rows = pages.flatMap(page => wrappedTableRows(page.body.blocks));
+    const rows = pages.flatMap(page => listedRows(page.body.blocks));
     expect(rows.map(row => row.fields.Valeur)).toEqual(Array.from({ length: 8 }, (_, i) => String(i).repeat(4000)));
     expect(rows.map(row => row.actions[0].value.split('|').at(-1))).toEqual(Array.from({ length: 8 }, (_, i) => String(i)));
-    expect(findButton(await h.click(second, 'Tableau précédent'), 'Voir 0')).toBeTruthy();
+    expect(findButton(await h.click(second, 'Page précédente'), 'Voir 0')).toBeTruthy();
     await h.click(last, 'Voir 7', bob); expect(opened).toEqual([]);
     await h.click(last, 'Voir 7'); expect(opened).toEqual(['7']);
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
@@ -648,7 +651,7 @@ it('connects through the existing invitation and confirms disconnect without era
     expect((await h.click(proposal, "Déconnecter Gmail")).body.text).toContain('n’est plus valide');
     const listedRules = (await h.dm("courrier règles")).body;
     expect(listedRules.text).toContain('Urgent');
-    expect(wrappedTableRows(listedRules.blocks)[0]?.actions[0].text.text).toBe('Ouvrir');
+    expect(listedRows(listedRules.blocks)[0]?.actions[0].text.text).toBe('Ouvrir');
     expect((await h.dm("courrier rapport")).body.text).toContain('annulé');
     expect(vi.mocked(fetch)).not.toHaveBeenCalled();
   } finally { await h.close(); }
@@ -769,7 +772,7 @@ it('browses mail rules and prepares Add/Edit forms in place without changing rul
     expect(rules.method).toBe('chat.update');
     expect(rules.body.text).toContain('Priority 0');
     expect(rules.body.text).not.toContain('Priority 6');
-    expect(wrappedTableRows(rules.body.blocks)).toHaveLength(6);
+    expect(listedRows(rules.body.blocks)).toHaveLength(6);
     const next = await h.click(rules, "Suivant");
     expect(next.ts).toBe(rules.ts);
     expect(next.body.text).toContain('Priority 6');
@@ -952,8 +955,8 @@ it('bounds long rule summaries while retaining every page and action', async () 
   try {
     let page = await h.click(await h.click(await h.dm('menu'), "Tri des e-mails"), "Gérer les règles");
     for (let n = 0; n < 7; n++) {
-      expect(wrappedTableRows(page.body.blocks).length).toBeLessThanOrEqual(6);
-      const text = [renderedText(page), ...wrappedTableRows(page.body.blocks).flatMap(row => Object.values(row.fields))].join('\n');
+      expect(listedRows(page.body.blocks).length).toBeLessThanOrEqual(6);
+      const text = [renderedText(page), ...listedRows(page.body.blocks).flatMap(row => Object.values(row.fields))].join('\n');
       expect(text.length).toBeLessThan(20_000);
       expect(text).toContain(`Long rule ${n * 6}`);
       expect(text).not.toContain("…");

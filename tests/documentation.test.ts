@@ -1,4 +1,4 @@
-import { tableBlocks, wrappedTableRows } from './slack-blocks.js';
+import { listedRows } from './slack-blocks.js';
 import { createHmac, generateKeyPairSync, randomUUID } from 'node:crypto';
 import { PGlite } from '@electric-sql/pglite';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -25,8 +25,8 @@ afterEach(() => vi.unstubAllGlobals());
 afterAll(async () => db.close());
 
 type Posted = { method: string; body: any; ts: string; controls?: any[] };
-function parts(message: Posted): any[] { return tableBlocks(message.body.blocks).flatMap((block: any) => block.child_blocks ?? [block]); }
-function buttons(message: Posted): any[] { return message.controls ?? parts(message).flatMap(block => block.type === 'actions' ? block.elements.flatMap((element: any) => element.type === 'static_select' ? element.options.map((option: any) => ({ ...element, text: option.text, selected_option: option, value: option.value })) : [{ ...element, text: { ...element.text, text: element.text.text.replace(/^(?:🧭|\?) /, '') } }]) : block.type === 'data_table' ? block.rows.slice(1).flatMap((row: any[]) => row.filter(cell => cell.type === 'action_cell').map(cell => ({ ...cell.element, text: { ...cell.element.text, text: rowName(block.rows[0].map(cellValue), row) } }))) : []); }
+function parts(message: Posted): any[] { return message.body.blocks.flatMap((block: any) => block.child_blocks ?? [block]); }
+function buttons(message: Posted): any[] { return message.controls ?? parts(message).flatMap(block => block.type === 'actions' ? block.elements.flatMap((element: any) => element.type === 'static_select' ? element.options.map((option: any) => ({ ...element, text: option.text, selected_option: option, value: option.value })) : [{ ...element, text: { ...element.text, text: element.text.text.replace(/^(?:🧭|\?) /, '') } }]) : []); }
 function rowName(columns: string[], row: any[]): string { return cellValue(row[columns[0] === 'Champ' && columns[1] === 'Valeur' ? 1 : Math.max(0, columns.indexOf('Nom'))]); }
 function findButton(message: Posted, label: string) {
   const direct = buttons(message).find(item => item.text.text.replace(/^(?:🧭|\?) /, '') === label)
@@ -35,14 +35,13 @@ function findButton(message: Posted, label: string) {
   const generated = parts(message).filter(block => block.type === 'actions').flatMap(block => block.elements)
     .find(item => logicalAction(item.action_id) === 'core:controls' && item.text.text.replace(/^🧭 /, '') === label);
   if (generated) return generated;
-  const table = parts(message).find(block => block.type === 'data_table');
-  const row = table?.rows.slice(1).find((candidate: any[]) => rowName(table.rows[0].map(cellValue), candidate) === label);
-  return row?.find((cell: any) => cell.type === 'action_cell')?.element;
+  const row = listedRows(message.body.blocks).find(({ fields }) => (fields.Nom ?? fields.Valeur ?? Object.values(fields)[0]) === label);
+  return row?.actions[0];
 }
 function button(message: Posted, label: string) { const found = findButton(message, label); expect(found, `${label}; available: ${buttons(message).map(item => item.text.text).join(', ')}`).toBeTruthy(); return found; }
-function cellValue(cell: any): string { return typeof cell === 'string' ? cell : Array.isArray(cell) ? cell.map(part => part.text).join('') : cell.type === 'rich_text' ? cell.elements.flatMap((section: any) => section.elements.map((part: any) => part.text)).join('') : cell.type === 'action_cell' ? cell.fallback.text : cell.text; }
+function cellValue(cell: any): string { return typeof cell === 'string' ? cell : cell.map((part: any) => part.text).join(''); }
 function bodyText(message: Posted): string {
-  const text = parts(message).filter(block => block.type === 'rich_text')
+  const text = parts(message).filter(block => block.type === 'rich_text' && block.block_id !== 'saved_rows')
     .map(block => block.elements.flatMap((section: any) => section.elements.map((part: any) => part.text)).join('\n'));
   const rows = tableRows(message).map(row => row.Champ !== undefined && (row.Avant !== undefined || row.Après !== undefined)
     ? `${row.Champ}: ${row.Après ?? ''}\n${row.Champ} (before): ${row.Avant ?? ''}` : Object.values(row).join(': '));
@@ -52,12 +51,10 @@ const fieldLabel = (value: string) => ({ notes: "Notes", type: "Type", environme
 function visibleLinks(message: Posted): string[] {
   const urls: string[] = [];
   const visit = (value: any) => { if (!value || typeof value !== 'object') return; if (value.type === 'link') urls.push(value.url); for (const item of Object.values(value)) { if (Array.isArray(item)) item.forEach(visit); else if (item && typeof item === 'object') visit(item); } };
-  tableBlocks(message.body.blocks).forEach(visit); return urls;
+  message.body.blocks.forEach(visit); return urls;
 }
 function tableRows(message: Posted): Record<string, string>[] {
-  const table = parts(message).find(block => block.type === 'data_table');
-  return table ? table.rows.slice(1).map((row: any[]) => Object.fromEntries(row.filter(cell => cell.type !== 'action_cell').map((cell, index) => [cellValue(table.rows[0][index]), cellValue(cell)])))
-    : wrappedTableRows(message.body.blocks).map(row => row.fields);
+  return listedRows(message.body.blocks).map(row => row.fields);
 }
 async function recordId(message: Posted): Promise<string> {
   const control = buttons(message).find(item => /:confirm_|:open_confirmation_record$/.test(logicalAction(item.action_id) ?? ''));
@@ -191,7 +188,7 @@ it('displays French amounts without rounding or rewriting the saved cost and cur
   } finally { await h.app.close(); }
 });
 
-it('renders native top-level tables with private row buttons, clickable saved links and hidden identities', async () => {
+it('renders native fallback rows with private buttons, clickable saved links and hidden identities', async () => {
   const h = await harness();
   try {
     const proposal = await h.dm('documentation create project {"name":"Alpha","repositories":["https://example.com/alpha?branch=main"],"documentationLinks":["http://docs.example.com/alpha"]}');
@@ -199,13 +196,10 @@ it('renders native top-level tables with private row buttons, clickable saved li
     expect(bodyText(proposal) + proposal.body.text).not.toContain(id);
     expect(visibleLinks(proposal)).toEqual(['https://example.com/alpha?branch=main', 'http://docs.example.com/alpha']);
     await h.click(proposal, "Confirmer la création");
-    const expanded = await h.dm('documentation projects');
-    const list = await h.click(expanded, 'Tableau compact');
-    const table = tableBlocks(list.body.blocks).find((block: any) => block.type === 'data_table');
-    expect(table.rows[0].map(cellValue)).toEqual(["Nom", "Description", "Liens", "Actions"]);
-    expect(table.rows).toHaveLength(2);
-    expect(tableBlocks(list.body.blocks).filter((block: any) => block.type === 'data_table')).toHaveLength(1);
-    expect(table.rows[1][3].type).toBe('action_cell');
+    const list = await h.dm('documentation projects');
+    const [row] = listedRows(list.body.blocks);
+    expect(row?.fields.Nom).toBe('Alpha');
+    expect(row?.actions.map(action => action.text.text)).toEqual(['Ouvrir']);
     expect(parts(list).filter(block => block.type === 'actions').flatMap(block => block.elements).filter((element: any) => element.type === 'static_select')).toHaveLength(0);
     expect(parts(list).filter(block => block.type === 'actions').flatMap(block => block.elements).filter((element: any) => element.type === 'button').some((element: any) => element.text.text === 'Alpha')).toBe(false);
     expect(bodyText(list) + list.body.text).not.toContain(id);
@@ -258,7 +252,7 @@ it('preserves all long relationship comparison values across pages within Slack 
     const urls = Array.from({ length: 12 }, (_, i) => `https://example.com/${'a'.repeat(375)}${String(i).padStart(2, '0')}`);
     const creation = await h.dm(`documentation create project ${JSON.stringify({ name: 'Link review', repositories: urls.slice(0, 6), documentationLinks: urls.slice(6) })}`);
     expect(bodyText(creation)).toContain('Link review');
-    const continuation = await h.click(creation, 'Tableau suivant');
+    const continuation = await h.click(creation, 'Page suivante');
     expect(continuation.ts).toBe(creation.ts);
     expect([...visibleLinks(creation), ...visibleLinks(continuation)]).toEqual(urls);
     expect((await sql.query('SELECT applied_at FROM documentation_confirmations WHERE id=$1', [button(creation, "Confirmer la création").value])).rows[0].applied_at).toBeNull();
@@ -1220,7 +1214,7 @@ it('confirms a combined Component stack above 20, preserves all 50 references on
     const detail = await h.dm(`documentation component ${componentId}`);
     const next = await h.click(detail, 'Valeurs suivantes');
     const last = await h.click(next, 'Valeurs suivantes');
-    expect([detail, next, last].flatMap(page => wrappedTableRows(page.body.blocks))
+    expect([detail, next, last].flatMap(page => listedRows(page.body.blocks))
       .filter(row => row.fields.Valeur?.startsWith('Stack technology ') && row.actions.length === 1)).toHaveLength(50);
     expect(await recordId(await h.click(last, 'Stack technology 50'))).toBe(full[49]);
     expect((await sql.query('SELECT fields FROM documentation_records WHERE id=$1', [componentId])).rows[0].fields.technologies).toEqual(full);
@@ -1848,12 +1842,12 @@ it('plans with headings and composes private Slack answers from only the matchin
     project.push(['Projet avec une description longue', '', description]);
     const firstResultPage = await h.dm('documentation chercher Unicité');
     const beforePaging = vi.mocked(fetch).mock.calls.length;
-    const nextResultPage = await h.click(firstResultPage, 'Tableau suivant');
-    const lastResultPage = await h.click(nextResultPage, 'Tableau suivant');
+    const nextResultPage = await h.click(firstResultPage, 'Page suivante');
+    const lastResultPage = await h.click(nextResultPage, 'Page suivante');
     const pages = [firstResultPage, nextResultPage, lastResultPage];
     expect(pages.every(page => page.ts === firstResultPage.ts)).toBe(true);
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(beforePaging);
-    const pieces = pages.flatMap(page => wrappedTableRows(page.body.blocks));
+    const pieces = pages.flatMap(page => listedRows(page.body.blocks));
     expect(pieces.map(piece => piece.fields.Valeur).join('')).toBe(description);
     expect(pieces.every(piece => piece.fields.Ligne === 'Projet avec une description longue')).toBe(true);
     expect(new Set(pieces.map(piece => piece.actions[0].value)).size).toBe(1);
@@ -1877,10 +1871,10 @@ it('discovers a new Google column through Slack navigation and prepares its row 
     const tab = await h.click(await h.dm('documentation classeur'), 'projet');
     headers.splice(1, 0, 'Responsable'); data.splice(1, 0, 'Camille');
     const refreshed = await h.click(tab, 'Actualiser');
-    const open = wrappedTableRows(refreshed.body.blocks)[0]!.actions[0];
+    const open = listedRows(refreshed.body.blocks)[0]!.actions[0];
     await h.enqueueClick(refreshed, open);
     const detail = await h.drain();
-    const row = wrappedTableRows(detail.body.blocks).find(r => r.fields.Champ === 'Responsable');
+    const row = listedRows(detail.body.blocks).find(r => r.fields.Champ === 'Responsable');
     expect(row?.fields.Valeur).toBe('Camille');
     expect(row!.actions[0].text.text).toBe('Modifier · Responsable');
     await h.enqueueClick(detail, row!.actions[0]);

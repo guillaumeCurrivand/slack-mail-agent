@@ -90,7 +90,6 @@ export class DevelopmentMenu {
     }
     return { kind: `Traitements — ${project.name}`, text: `Page ${index + 1}. ${rows.length ? 'Cliquez sur l’état pour ouvrir le résultat et ses actions : annuler une attente, relancer un traitement éligible ou gérer les dépôts. Les actions demandent confirmation ; un état terminé ne peut pas être déclaré manuellement.' : 'Aucun traitement sur cette page.'}`,
       ...(rows.length ? { table: { columns: ['Ticket / dépôt', 'Type', 'Essais'], rows: rows.map(run => [`${run.ticket.name} / ${repositoryName(run.config.repository)}`, run.kind === 'build' ? 'Correction' : run.kind === 'scope' ? 'Détection des dépôts' : 'Analyse', `${run.attempts}/2`]),
-        rowButtonColumn: 'Actions / état', rowButtonFallback: 'Ouvrez development menu dans un client Slack récent.',
         rowButtons: rows.map(run => ({ label: labels[run.state] ?? run.state, action: 'open_run', value: runPage(run.id).slice(4), bound: true })) } } : {}),
       links: [...(index ? [{ label: 'Précédent', page: `history_${project.id}_${index - 1}` }] : []), ...(found.length > pageSize ? [{ label: 'Suivant', page: `history_${project.id}_${index + 1}` }] : []),
         { label: 'Actualiser', page: `history_${project.id}_${index}` }, { label: 'Retour au projet', page: projectPage(project.id) }, ...back] };
@@ -109,7 +108,6 @@ export class DevelopmentMenu {
     }
     return { kind: 'Traitements du ticket', text: `Page ${index + 1}. ${rows.length ? 'Ouvrez un traitement pour voir le résultat et la prochaine action disponible. Les confirmations restent séparées.' : 'Aucun traitement accessible sur cette page.'}`,
       ...(rows.length ? { table: { columns: ['Dépôt', 'Type', 'Mis à jour'], rows: rows.map(run => [repositoryName(run.config.repository), run.kind === 'build' ? 'Correction' : run.kind === 'scope' ? 'Détection des dépôts' : 'Analyse', formatDate(run.updated_at)]),
-        rowButtonColumn: 'Actions / état', rowButtonFallback: 'Ouvrez development menu dans un client Slack récent.',
         rowButtons: rows.map(run => ({ label: labels[run.state] ?? run.state, action: 'open_run', value: runPage(run.id).slice(4), bound: true })) } } : {}),
       links: [...(index ? [{ label: 'Précédent', page: `route_runs_${ticket}_${index - 1}` }] : []), ...(found.length > pageSize ? [{ label: 'Suivant', page: `route_runs_${ticket}_${index + 1}` }] : []), { label: 'Actualiser', page: `route_runs_${ticket}_${index}` }, { label: 'Retour au ticket', page: `route_${ticket}` }] };
   }

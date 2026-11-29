@@ -21,7 +21,7 @@ export async function destinationChannelsPage(id: string, name: string, director
   return { kind: `Canaux ${name}`, bindButtons: true, links: back, buttons,
     ...(visible.length ? { table: { columns: ['Canal', 'Visibilité', 'Notifications'],
       rows: visible.map(channel => [`#${channel.name}`, channel.private ? 'Privé' : 'Public', selected.has(channel.id) ? 'Activées' : 'Désactivées']),
-      rowButtons, rowButtonColumn: 'Sélection', rowButtonFallback: `Ouvrez ${id} canaux dans un client Slack récent`,
+      rowButtons,
     } } : {}), text: [notice,
     `Liste partagée : Activer autorise immédiatement les futurs messages ${name} dans ce canal. Retirer annule les messages en attente. Les canaux auxquels vous n’avez pas accès sont masqués.`,
     `Canaux (page ${current + 1}/${pages}) :`,

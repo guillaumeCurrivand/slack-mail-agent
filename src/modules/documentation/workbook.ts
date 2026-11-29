@@ -106,8 +106,7 @@ function rowPage(tab: Tab, sheet: Sheet, row: SheetRow): MenuPage {
   return { kind: tabs[tab].title, text: 'Choisissez le champ à modifier. Les champs calculés complexes s’éditent dans Sheets.',
     table: { columns: ['Champ', 'Valeur'], rows: fields.map(({ index, label }) => [label, cellView(row.cells[index]!)]),
       rowButtons: fields.map(({ index, label }) => editable(row.cells[index]!)
-        ? { label: 'Modifier · ' + label, action: 'form_prepare', bound: true, value: `sheet_${tab}_${row.key}_${index}` } : null),
-      rowButtonFallback: 'Modifier le champ dans Sheets ou ouvrir cette fiche dans un client Slack à jour.' },
+        ? { label: 'Modifier · ' + label, action: 'form_prepare', bound: true, value: `sheet_${tab}_${row.key}_${index}` } : null) },
     buttons: [{ label: 'Supprimer la ligne', action: 'form_prepare', bound: true, value: `sheet_${tab}_${row.key}_delete` }],
     links: [tabLink(tab), home] };
 }

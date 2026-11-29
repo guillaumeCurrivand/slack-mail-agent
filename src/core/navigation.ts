@@ -1,9 +1,10 @@
 import { ownerKey, uid, type Actor } from './identity.js';
-import { cellSize, mapRowActions, buttonDisplayLabel, sanitizeReply, SlackDeliveryRejected, VISIBLE_ACTION_BUTTONS, WRAPPED_TABLE_LIMIT, type AgentMessage, type Button, type Messenger, type MessageTable, type TableCell } from './slack.js';
+import { cellSize, mapRowActions, maxRowActions, buttonDisplayLabel, sanitizeReply, SlackDeliveryRejected, VISIBLE_ACTION_BUTTONS, SLACK_ROW_TEXT_LIMIT, type AgentMessage, type Button, type Messenger, type MessageTable, type TableCell } from './slack.js';
 import type { Sql } from './store.js';
 
 export type MenuPage = AgentMessage & { links?: Array<{ label: string; page: string }>; recordChoices?: Array<{ label: string; page: string }>; bindButtons?: boolean };
 export type MenuTarget = { id: string; timestamp: string };
+type RowView = 'native' | 'interactive';
 
 export async function boundMenuTarget(sql: Sql, actor: Actor, value: unknown, timestamp: unknown): Promise<{ target: MenuTarget; value: string } | undefined> {
   if (typeof value !== 'string' || typeof timestamp !== 'string') return;
@@ -109,15 +110,15 @@ function splitCell(cell: TableCell, maxSize: number): TableCell[] {
   return pages;
 }
 
-function tablePages(table: MessageTable, budget: number) {
+function paginateRows(table: MessageTable, budget: number) {
   const pages: MessageTable[] = [];
   const rowPages: number[] = [];
-  const headings = table.rowButtons ? [table.rowButtonColumn ?? 'Actions'].flat() : [];
-  const headerSize = [...table.columns, ...headings].join('').length;
-  const actionSize = headings.length * Math.max(75, table.rowButtonFallback?.length ?? 0);
+  const actions = maxRowActions(table);
+  const headerSize = table.columns.join('').length;
+  const actionSize = actions * 75;
   const rowBudget = budget - headerSize - actionSize;
   // Reserve ten of Slack's fifty blocks for message context and navigation.
-  const maxRows = headings.length ? Math.floor(40 / (1 + Math.ceil(headings.length / VISIBLE_ACTION_BUTTONS))) : 99;
+  const maxRows = actions ? Math.floor(40 / (1 + Math.ceil(actions / VISIBLE_ACTION_BUTTONS))) : 99;
   const createPage = (): MessageTable => ({ ...table, rows: [], ...(table.rowButtons ? { rowButtons: [] } : {}) });
   let page = createPage(), size = headerSize;
   for (const [index, row] of table.rows.entries()) {
@@ -148,46 +149,42 @@ function tablePages(table: MessageTable, budget: number) {
   return { pages, rowPages };
 }
 
-function tableViews(message: AgentMessage, textPages: string[]) {
+function nativePages(message: AgentMessage, textPages: string[]) {
   const table = message.table;
   if (!table) return { pages: [], rowPages: [] };
   if (message.tablePaging === false) return { pages: [table], rowPages: [] };
   // Retain full rows and their bound actions in saved content; only delivery is paged.
-  const budget = Math.min(WRAPPED_TABLE_LIMIT - 500, 19_000 - Math.max(...textPages.map(text => text.length))
+  const budget = Math.min(SLACK_ROW_TEXT_LIMIT - 500, 19_000 - Math.max(...textPages.map(text => text.length))
     - (message.resourceLinks ?? []).reduce((sum, link) => sum + link.label.length + link.url.length, 0)
     - (message.buttons ?? []).reduce((sum, button) => sum + button.label.length, 0));
-  return tablePages(table, budget);
+  return paginateRows(table, budget);
 }
 
-export function tablePageForRow(message: AgentMessage, row: number) {
-  return tableViews(message, splitText(message.text, !message.kind)).rowPages[row] ?? 0;
+export function nativePageForRow(message: AgentMessage, row: number) {
+  return nativePages(message, splitText(message.text, !message.kind)).rowPages[row] ?? 0;
 }
 
-function visiblePage(message: AgentMessage, id: string, requestedControl = 0, requestedText = 0, namespace = 'core', view?: AgentMessage['tableView'], showPanel = false): AgentMessage {
+function visiblePage(message: AgentMessage, id: string, requestedControl = 0, requestedText = 0, namespace = 'core', view: RowView = 'native'): AgentMessage {
   const textPages = splitText(message.text, !message.kind);
   const interactive = view === 'interactive' && !!message.table?.rows.length;
-  const tables = interactive ? [] : tableViews(message, textPages).pages;
-  const contentPages = Math.max(textPages.length, tables.length);
+  const rowPages = interactive ? [] : nativePages(message, textPages).pages;
+  const contentPages = Math.max(textPages.length, rowPages.length);
   const textPage = Math.max(0, Math.min(requestedText, contentPages - 1));
   // Ordinary screens keep all choices visible in short Slack action rows.
   const { pages, pinned } = needsControlPaging(message)
     ? controlPages(message.buttons ?? [], contentPages > 1)
     : { pages: [message.buttons ?? []], pinned: [] as Button[] };
   const controlPage = Math.max(0, Math.min(requestedControl, pages.length - 1));
-  const table = tables[textPage];
-  const tableView = view ?? 'wrapped';
-  const pageButton = (label: string, nextControl: number, nextText: number, nextView = view) => ({ label, action: `${namespace}:controls`, value: `${id}|${nextControl}|${nextText}${nextView ? `|${nextView}` : ''}`, ...(namespace === 'core' ? { scope: 'core' as const } : {}) });
+  const table = rowPages[textPage];
+  const pageButton = (label: string, nextControl: number, nextText: number, nextView = view) => ({ label, action: `${namespace}:controls`, value: `${id}|${nextControl}|${nextText}${nextView === 'interactive' ? '|interactive' : ''}`, ...(namespace === 'core' ? { scope: 'core' as const } : {}) });
   return { ...message, text: contentPages > 1 ? `Réponse — page ${textPage + 1}/${contentPages}\n${textPages[textPage] ?? ''}` : message.text,
-    ...(message.table ? { table, tableView } : {}),
+    ...(message.table ? { table } : {}),
     buttons: [...pages[controlPage]!, ...pinned,
       ...(controlPage ? [pageButton(previousActions, controlPage - 1, textPage)] : []),
       ...(controlPage + 1 < pages.length ? [pageButton(nextActions, controlPage + 1, textPage)] : []),
-      ...(textPage ? [pageButton(tables.length > 1 ? 'Tableau précédent' : 'Précédent', controlPage, textPage - 1)] : []),
-      ...(textPage + 1 < contentPages ? [pageButton(tables.length > 1 ? 'Tableau suivant' : 'Suivant', controlPage, textPage + 1)] : []),
-      ...(interactive ? [pageButton('Tableau Slack', controlPage, 0, 'wrapped')]
-        : showPanel && message.table?.rows.length ? [{ label: 'Ouvrir le tableau interactif', action: 'core:table_panel', value: `${id}|table` }] : []),
-      ...(table ? [tableView === 'wrapped' ? pageButton('Tableau compact', controlPage, textPage, 'compact')
-        : pageButton('Tableau avec retour à la ligne', controlPage, textPage, 'wrapped')] : [])] };
+      ...(textPage ? [pageButton(rowPages.length > 1 ? 'Page précédente' : 'Précédent', controlPage, textPage - 1)] : []),
+      ...(textPage + 1 < contentPages ? [pageButton(rowPages.length > 1 ? 'Page suivante' : 'Suivant', controlPage, textPage + 1)] : []),
+      ...(interactive ? [pageButton('Voir la liste dans Slack', controlPage, 0, 'native')] : [])] };
 }
 
 /** Recorded Agent messages can update only through owner- and message-bound controls. */
@@ -212,7 +209,7 @@ export class Navigation {
     if (!saved) return;
     const [, controlPage, textPage, view] = requested;
     return this.deliver(actor, eventId, bound.target.id, saved, bound.target, false, Number(controlPage), Number(textPage),
-      view === 'compact' || view === 'interactive' ? view : view ? 'wrapped' : undefined);
+      view === 'interactive' ? view : undefined);
   }
 
   async show(actor: Actor, eventId: string, page: MenuPage, target: MenuTarget | null | undefined = this.messenger.replyTarget?.(actor)) {
@@ -232,13 +229,12 @@ export class Navigation {
   }
 
   private async deliver(actor: Actor, eventId: string, id: string, fullMessage: AgentMessage, target?: MenuTarget,
-    replaceContent = true, controlPage = 0, textPage = 0, view?: AgentMessage['tableView']) {
-    const showPanel = !!(this.messenger.tablePanels && this.messenger.post && this.messenger.update &&
-      (/^D/.test(actor.channel) || fullMessage.tableChannelModule));
-    const publish = replaceContent && showPanel && fullMessage.table?.rows.length && !fullMessage.workObject
+    replaceContent = true, controlPage = 0, textPage = 0, view?: RowView) {
+    const canPublish = this.messenger.post && this.messenger.update && (/^D/.test(actor.channel) || fullMessage.tableChannelModule);
+    const publish = replaceContent && canPublish && fullMessage.table?.rows.length && !fullMessage.workObject
       ? this.messenger.publishTablePanel : undefined;
     const message = fullMessage.workObject ? fullMessage
-      : visiblePage(fullMessage, id, controlPage, textPage, this.namespace, publish ? 'interactive' : view, showPanel);
+      : visiblePage(fullMessage, id, controlPage, textPage, this.namespace, publish ? 'interactive' : view);
     // Record intent before contacting Slack: an uncertain response must not be resent.
     const claimed = await this.sql.query('INSERT INTO core_navigation_deliveries(event_id,owner) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING event_id', [eventId, ownerKey(actor)]);
     if (!claimed.rows.length) return;
@@ -279,7 +275,7 @@ export class Navigation {
       try { await publish(actor, `${eventId}:table`, screen); }
       catch (error) {
         // The screen is already recorded. Recover its native view without resending an uncertain card.
-        await this.deliver(actor, `${eventId}:table-fallback`, id, fullMessage, screen, false, controlPage, 0, 'wrapped');
+        await this.deliver(actor, `${eventId}:table-fallback`, id, fullMessage, screen, false, controlPage);
         if (!(error instanceof SlackDeliveryRejected)) throw error;
       }
     }
