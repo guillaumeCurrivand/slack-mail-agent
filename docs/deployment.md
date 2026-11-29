@@ -17,7 +17,7 @@ cd /opt/slack-mail-agent
 bash scripts/deploy.sh
 ```
 
-Rouvrez une liste et choisissez **Ouvrir le tableau interactif**, puis ouvrez la carte. Vérifiez une valeur longue, la recherche et une action par ligne. Dans ClickUp, une action de sélection des statuts doit ramener à la page native et attendre le clic Slack. Dans un canal Développement autorisé, vérifiez que la carte reste dans le fil d’origine et qu’un autre utilisateur doit ouvrir son propre tableau. Vérifiez aussi le raccourci `connexion tableau` en DM si le module Connexion est actif.
+Rouvrez une liste et vérifiez que la carte **Tableau interactif** s’affiche automatiquement. Choisissez **Ouvrir dans le panneau latéral** sur la carte, puis vérifiez une valeur longue, la recherche et une action par ligne. **Tableau Slack** affiche le tableau natif dans le message d’origine. Dans ClickUp, une action de sélection des statuts doit ramener à la page native et attendre le clic Slack. Dans un canal Développement autorisé, vérifiez que la carte reste dans le fil d’origine et qu’un autre utilisateur doit ouvrir son propre tableau. Vérifiez aussi le raccourci `connexion tableau` en DM si le module Connexion est actif.
 
 ## Activation du module Factures
 

@@ -1,4 +1,5 @@
 import type { Actor } from './identity.js';
+import type { MenuTarget } from './navigation.js';
 import { logicalAction } from './presentation.js';
 
 export type Button = { label: string; action: string; value: string; style?: 'primary' | 'danger'; scope?: 'core'; bound?: boolean };
@@ -16,7 +17,7 @@ export const workObjectMetadata = (object: WorkObject, previewUrl?: string) => (
     full_size_preview: { is_supported: true, mime_type: 'application/vnd.slack-embed', ...(previewUrl ? { preview_url: previewUrl } : {}) },
   } },
 });
-export type AgentMessage = { kind?: string; text: string; buttons?: Button[]; buttonPaging?: boolean; resourceLinks?: Array<{ label: string; url: string }>; table?: MessageTable; tablePaging?: boolean; tableView?: 'wrapped' | 'compact'; selects?: MessageSelect[]; workObject?: WorkObject; tableSource?: TableSource; tableChannelModule?: string };
+export type AgentMessage = { kind?: string; text: string; buttons?: Button[]; buttonPaging?: boolean; resourceLinks?: Array<{ label: string; url: string }>; table?: MessageTable; tablePaging?: boolean; tableView?: 'wrapped' | 'compact' | 'interactive'; selects?: MessageSelect[]; workObject?: WorkObject; tableSource?: TableSource; tableChannelModule?: string };
 export const WRAPPED_TABLE_LIMIT = 10_000;
 export const validResourceUrl = (value: string) => {
   try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password && !/[\s<>\\]/.test(value); }
@@ -47,6 +48,8 @@ const navigationOrder = (button: Button) => {
 };
 export interface Messenger {
   tablePanels?: boolean;
+  supportsDefaultTablePanels?: boolean;
+  publishTablePanel?(actor: Actor, eventId: string, target: MenuTarget): Promise<void>;
   replyTarget?(actor: Actor): { id: string; timestamp: string } | undefined;
   prepare?(message: AgentMessage): AgentMessage;
   send(actor: Actor, message: AgentMessage): Promise<void>;
@@ -163,7 +166,7 @@ function cardBody(_kind: string, text: string) {
 }
 
 export class Slack implements Messenger {
-  constructor(private token: string, private fetcher: typeof fetch = fetch) {}
+  constructor(private token: string, private fetcher: typeof fetch = fetch, readonly supportsDefaultTablePanels = false) {}
   async send(actor: Actor, message: AgentMessage) {
     await this.deliver(actor, message);
   }

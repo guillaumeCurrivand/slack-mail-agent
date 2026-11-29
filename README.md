@@ -78,9 +78,9 @@ For a single server running both app and database, start with 1 vCPU, 2 GB RAM a
 
 ## Slack setup
 
-Documentation browsing uses native Slack tables and **Ouvrir** row buttons. Record details resolve relationships to names; saved resource URLs are clickable. Project details offer **Hébergements** for their environment list. Complete values and confirmation/history comparisons remain accessible through value pages. Documentation and Mail Add/Edit controls use guided forms with a separate approval in the originating message. See the [workflow contract](docs/product-spec.md#approved-workflow-simplifications--15102026).
+Documentation lists use **Ouvrir** row buttons. Record details resolve relationships to names; saved resource URLs are clickable. Project details offer **Hébergements** for their environment list. Complete values and confirmation/history comparisons remain accessible through value pages. Documentation and Mail Add/Edit controls use guided forms with a separate approval in the originating message. See the [workflow contract](docs/product-spec.md#approved-workflow-simplifications--15102026).
 
-Choose **Ouvrir le tableau interactif** on a list to search and read the saved table in Slack’s side panel. The Mayassistant app uses the same [Work Object settings](docs/deployment.md#activation-des-tableaux-interactifs) for all lists.
+Mayassistant opens lists with a **Tableau interactif** card. Choose **Ouvrir dans le panneau latéral** on the card to search the table, or **Tableau Slack** on the original screen to see the native table. All lists share the same [Work Object settings](docs/deployment.md#activation-des-tableaux-interactifs).
 
 Create or update the Slack app for your workspace using [slack-manifest.json](slack-manifest.json). Its Event Subscriptions and Interactivity Request URLs use `https://mail.tyrstats.com/slack/events` and `https://mail.tyrstats.com/slack/actions`. Confirm both URLs in the installed app's settings; changing the local manifest alone does not update Slack. Enable the app's Messages tab so users can DM the bot.
 

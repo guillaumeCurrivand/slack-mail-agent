@@ -16,7 +16,7 @@ export async function start() {
     for (const module of modules.all()) await module.initialize?.(pool);
     const app = createServer(config, new JobStore(pool), modules);
     await app.listen({ port: config.PORT, host: '0.0.0.0' });
-    const stopWorker = worker(pool, config, modules, new Slack(config.SLACK_BOT_TOKEN));
+    const stopWorker = worker(pool, config, modules, new Slack(config.SLACK_BOT_TOKEN, fetch, true));
     let stopping = false;
     const stop = async () => { if (stopping) return; stopping = true; await app.close(); await stopWorker(); await pool.end(); };
     process.once('SIGINT', () => void stop()); process.once('SIGTERM', () => void stop());

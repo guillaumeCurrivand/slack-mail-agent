@@ -165,7 +165,8 @@ export function tablePageForRow(message: AgentMessage, row: number) {
 
 function visiblePage(message: AgentMessage, id: string, requestedControl = 0, requestedText = 0, namespace = 'core', view?: AgentMessage['tableView'], showPanel = false): AgentMessage {
   const textPages = splitText(message.text, !message.kind);
-  const tables = tableViews(message, textPages).pages;
+  const interactive = view === 'interactive' && !!message.table?.rows.length;
+  const tables = interactive ? [] : tableViews(message, textPages).pages;
   const contentPages = Math.max(textPages.length, tables.length);
   const textPage = Math.max(0, Math.min(requestedText, contentPages - 1));
   // Ordinary screens keep all choices visible in short Slack action rows.
@@ -183,7 +184,8 @@ function visiblePage(message: AgentMessage, id: string, requestedControl = 0, re
       ...(controlPage + 1 < pages.length ? [pageButton(nextActions, controlPage + 1, textPage)] : []),
       ...(textPage ? [pageButton(tables.length > 1 ? 'Tableau précédent' : 'Précédent', controlPage, textPage - 1)] : []),
       ...(textPage + 1 < contentPages ? [pageButton(tables.length > 1 ? 'Tableau suivant' : 'Suivant', controlPage, textPage + 1)] : []),
-      ...(showPanel && message.table?.rows.length && !message.workObject ? [{ label: 'Ouvrir le tableau interactif', action: 'core:table_panel', value: `${id}|table` }] : []),
+      ...(interactive ? [pageButton('Tableau Slack', controlPage, 0, 'wrapped')]
+        : showPanel && message.table?.rows.length ? [{ label: 'Ouvrir le tableau interactif', action: 'core:table_panel', value: `${id}|table` }] : []),
       ...(table ? [tableView === 'wrapped' ? pageButton('Tableau compact', controlPage, textPage, 'compact')
         : pageButton('Tableau avec retour à la ligne', controlPage, textPage, 'wrapped')] : [])] };
 }
@@ -204,13 +206,13 @@ export class Navigation {
 
   async controls(actor: Actor, eventId: string, value: unknown, timestamp: unknown) {
     const bound = await this.boundTarget(actor, value, timestamp);
-    const requested = bound && /^(\d{1,4})\|(\d{1,4})(?:\|(wide|wrapped|compact))?$/.exec(bound.value);
+    const requested = bound && /^(\d{1,4})\|(\d{1,4})(?:\|(wide|wrapped|compact|interactive))?$/.exec(bound.value);
     if (!bound || !requested) return;
     const saved = await savedMenuContent(this.sql, actor, bound.target);
     if (!saved) return;
     const [, controlPage, textPage, view] = requested;
     return this.deliver(actor, eventId, bound.target.id, saved, bound.target, false, Number(controlPage), Number(textPage),
-      view === 'compact' ? view : view ? 'wrapped' : undefined);
+      view === 'compact' || view === 'interactive' ? view : view ? 'wrapped' : undefined);
   }
 
   async show(actor: Actor, eventId: string, page: MenuPage, target: MenuTarget | null | undefined = this.messenger.replyTarget?.(actor)) {
@@ -233,11 +235,15 @@ export class Navigation {
     replaceContent = true, controlPage = 0, textPage = 0, view?: AgentMessage['tableView']) {
     const showPanel = !!(this.messenger.tablePanels && this.messenger.post && this.messenger.update &&
       (/^D/.test(actor.channel) || fullMessage.tableChannelModule));
-    const message = fullMessage.workObject ? fullMessage : visiblePage(fullMessage, id, controlPage, textPage, this.namespace, view, showPanel);
+    const publish = replaceContent && showPanel && fullMessage.table?.rows.length && !fullMessage.workObject
+      ? this.messenger.publishTablePanel : undefined;
+    const message = fullMessage.workObject ? fullMessage
+      : visiblePage(fullMessage, id, controlPage, textPage, this.namespace, publish ? 'interactive' : view, showPanel);
     // Record intent before contacting Slack: an uncertain response must not be resent.
     const claimed = await this.sql.query('INSERT INTO core_navigation_deliveries(event_id,owner) VALUES($1,$2) ON CONFLICT DO NOTHING RETURNING event_id', [eventId, ownerKey(actor)]);
     if (!claimed.rows.length) return;
     let attempted = false;
+    let screen = target;
     let previousContent: AgentMessage | undefined;
     try {
       if (target) {
@@ -255,6 +261,7 @@ export class Navigation {
         attempted = true;
         const timestamp = await this.messenger.post(actor, message);
         await this.sql.query('UPDATE core_navigation_menus SET timestamp=$2 WHERE id=$1', [id, timestamp]);
+        screen = { id, timestamp };
       } else {
         // Preserve send-only adapters; production menus use post/update identities.
         attempted = true;
@@ -267,6 +274,14 @@ export class Navigation {
           [id, previousContent ? JSON.stringify(previousContent) : null, ownerKey(actor), actor.channel, target.timestamp]);
       }
       throw error;
+    }
+    if (publish && screen) {
+      try { await publish(actor, `${eventId}:table`, screen); }
+      catch (error) {
+        // The screen is already recorded. Recover its native view without resending an uncertain card.
+        await this.deliver(actor, `${eventId}:table-fallback`, id, fullMessage, screen, false, controlPage, 0, 'wrapped');
+        if (!(error instanceof SlackDeliveryRejected)) throw error;
+      }
     }
   }
 }

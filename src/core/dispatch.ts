@@ -23,6 +23,10 @@ export async function dispatchJob(sql: Sql, options: RuntimeOptions, modules: Mo
     [ownerKey(actor), actor.channel, job.payload.timestamp])).rows[0];
   const replies: Messenger = Object.create(messenger) as Messenger;
   replies.tablePanels = !!modules.tablePanels;
+  const panels = modules.tablePanels;
+  if (panels && messenger.supportsDefaultTablePanels) {
+    replies.publishTablePanel = (recipient, eventId, target) => panels.publish(recipient, eventId, sql, replies, target);
+  }
   replies.replyTarget = recipient => source && ownerKey(recipient) === ownerKey(actor) && recipient.channel === actor.channel
     ? { id: source.id, timestamp: source.timestamp } : undefined;
   const budget = new Budget(sql, Math.round(options.AI_MONTHLY_LIMIT_USD * 1e6), Math.round(options.AI_USER_MONTHLY_LIMIT_USD * 1e6), job.module);

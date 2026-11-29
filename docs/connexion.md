@@ -18,6 +18,6 @@ Pour l’activer, ajoutez `connexion` à `ENABLED_MODULES` en gardant les module
 
 ## Tableau interactif
 
-Dans le DM, choisissez **Ouvrir le tableau interactif** ou envoyez `connexion tableau`. Cliquez sur la carte pour ouvrir le panneau latéral Slack. Le tableau présente les comptes sans couper les adresses, avec recherche, filtre **Accès** et **Ouvrir** sur chaque ligne. **Ouvrir** demande l’écran de gestion du module dans la même conversation. Les décisions et confirmations de ce module restent dans Slack. Le panneau expire au bout de cinq minutes. Rouvrez la carte pour poursuivre la consultation.
+Dans le DM, `connexion` affiche automatiquement la carte **Tableau interactif**. Cliquez sur **Ouvrir dans le panneau latéral**. Le tableau présente les comptes sans couper les adresses, avec recherche, filtre **Accès** et **Ouvrir** sur chaque ligne. **Ouvrir** demande l’écran de gestion du module dans la même conversation. Les décisions et confirmations de ce module restent dans Slack. Le panneau expire au bout de cinq minutes. Rouvrez la carte pour poursuivre la consultation.
 
-`connexion` ouvre le tableau natif. Le panneau utilise la [configuration commune des tableaux interactifs](deployment.md#activation-des-tableaux-interactifs). Pour obtenir les derniers états, utilisez **Actualiser**, puis rouvrez le tableau interactif, ou envoyez de nouveau `connexion tableau`.
+**Tableau Slack** affiche la version native. Le panneau utilise la [configuration commune des tableaux interactifs](deployment.md#activation-des-tableaux-interactifs). Pour obtenir les derniers états, utilisez **Actualiser** ou envoyez de nouveau `connexion tableau`.

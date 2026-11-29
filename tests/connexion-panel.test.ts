@@ -13,7 +13,7 @@ import { coreSchema, JobStore } from '../src/core/store.js';
 import { createConnexionModule } from '../src/modules/connexion/index.js';
 import { createTablePanels } from '../src/core/table-panels.js';
 
-it('opens an actor-bound Work Object from Connexion and routes each web row back to its owner module', async () => {
+it('publishes the Connexion Work Object by default and restores the native table on request or rejection', async () => {
   const db = new PGlite();
   const sql = { query: (text: string, values?: unknown[]) => db.query(text, values) };
   await db.exec(coreSchema);
@@ -22,11 +22,15 @@ it('opens an actor-bound Work Object from Connexion and routes each web row back
   const alice = { team: 'TTEAM', user: 'UALICE', channel: 'DALICE' };
   const bob = { ...alice, user: 'UBOB', channel: 'DBOB' };
   const posts: Array<{ channel: string; text: string; ts: string; blocks?: any[]; metadata?: any }> = [];
+  const updates: any[] = [];
   const previews: any[] = [];
+  let rejectCard = false;
   const fetcher: typeof fetch = async (input, init) => {
     const body = JSON.parse(String(init?.body));
     if (String(input).endsWith('/entity.presentDetails')) { previews.push(body); return Response.json({ ok: true }); }
+    if (String(input).endsWith('/chat.update')) { updates.push(body); return Response.json({ ok: true }); }
     expect(String(input)).toBe('https://slack.com/api/chat.postMessage');
+    if (rejectCard && body.metadata) return Response.json({ ok: false, error: 'missing_scope' });
     const ts = `123.${posts.length + 1}`;
     posts.push({ ...body, ts });
     return Response.json({ ok: true, ts });
@@ -41,7 +45,7 @@ it('opens an actor-bound Work Object from Connexion and routes each web row back
   const panel = createTablePanels(config, sql, id => id === 'connexion' ? connexion : id === 'source' ? owner : undefined, fetcher);
   const connexion = { ...createConnexionModule(config.SLACK_TEAM_ID, () => [owner], panel), normalizeText: (text: string) => frenchCommand('connexion', text) };
   const registry = new ModuleRegistry([connexion, owner], undefined, panel);
-  const app = createServer(config, new JobStore(sql), registry), slack = new Slack(config.SLACK_BOT_TOKEN, fetcher);
+  const app = createServer(config, new JobStore(sql), registry), slack = new Slack(config.SLACK_BOT_TOKEN, fetcher, true);
   async function signed(path: string, raw: string, contentType = 'application/json', valid = true) {
     const timestamp = String(Math.floor(Date.now() / 1000));
     const signature = createHmac('sha256', config.SLACK_SIGNING_SECRET).update(`v0:${timestamp}:${raw}`).digest('hex');
@@ -62,15 +66,12 @@ it('opens an actor-bound Work Object from Connexion and routes each web row back
     expect((await signed('/slack/events', JSON.stringify(dm))).statusCode).toBe(200);
     await drain();
     const menu = posts[0]!;
-    const launcher = menu.blocks!.flatMap(block => block.child_blocks ?? [])
-      .flatMap(block => block.elements ?? []).find(item => item.action_id?.startsWith('core:table_panel~'));
-    expect(launcher?.text.text).toBe('Ouvrir le tableau interactif');
-    const click = new URLSearchParams({ payload: JSON.stringify({ type: 'block_actions', team: { id: alice.team }, user: { id: alice.user },
-      channel: { id: alice.channel }, message: { ts: menu.ts }, actions: [{ action_id: launcher.action_id, value: launcher.value }] }) }).toString();
-    expect((await signed('/slack/actions', click, 'application/x-www-form-urlencoded')).statusCode).toBe(200);
-    expect((await sql.query('SELECT id FROM jobs WHERE id=$1', [`action:${digest(click)}`])).rows).toHaveLength(1);
-    await drain();
-
+    expect(posts).toHaveLength(2);
+    expect(menu.blocks!.some(block => block.type === 'table')).toBe(false);
+    const buttons = menu.blocks!.flatMap(block => block.child_blocks ?? []).flatMap(block => block.elements ?? []);
+    const native = buttons.find(item => item.text?.text.includes('Tableau Slack'));
+    expect(native?.action_id).toMatch(/^core:controls~/);
+    expect(buttons.some(item => item.action_id?.startsWith('core:table_panel~'))).toBe(false);
     const card = posts[1]!, entity = card.metadata.entities[0];
     expect(card.ts).not.toBe(menu.ts);
     expect(card.blocks).toBeUndefined();
@@ -116,6 +117,24 @@ it('opens an actor-bound Work Object from Connexion and routes each web row back
     expect(posts).toHaveLength(3);
     expect(posts[2]).toMatchObject({ channel: 'DALICE', text: 'Gestion de UALICE · accounts' });
     expect((await app.inject({ url: '/tableaux/donnees', headers })).statusCode).toBe(200);
+
+    async function click(button: { action_id: string; value: string }, message: typeof menu) {
+      const raw = new URLSearchParams({ payload: JSON.stringify({ type: 'block_actions', team: { id: alice.team }, user: { id: alice.user },
+        channel: { id: alice.channel }, message: { ts: message.ts }, actions: [{ action_id: button.action_id, value: button.value }] }) }).toString();
+      expect((await signed('/slack/actions', raw, 'application/x-www-form-urlencoded')).statusCode).toBe(200);
+      expect((await sql.query('SELECT id FROM jobs WHERE id=$1', [`action:${digest(raw)}`])).rows).toHaveLength(1);
+      await drain();
+    }
+    await click(native, menu);
+    expect(posts).toHaveLength(3);
+    expect(updates.at(-1).ts).toBe(menu.ts);
+    expect(updates.at(-1).blocks.some((block: any) => block.type === 'table')).toBe(true);
+    const nativeControls = updates.at(-1).blocks.flatMap((block: any) => block.child_blocks ?? []).flatMap((block: any) => block.elements ?? []);
+    await click(nativeControls.find((item: any) => item.text?.text === 'Actualiser'), menu);
+    expect(updates.at(-1).ts).toBe(menu.ts);
+    expect(updates.at(-1).blocks.some((block: any) => block.type === 'table')).toBe(false);
+    expect(posts).toHaveLength(4);
+    expect(posts[3]!.metadata.entities[0].external_ref.type).toBe('mayassistant-table');
     await sql.query('DELETE FROM core_navigation_menus WHERE id=$1', [entity.external_ref.id]);
     expect((await openRow(0)).statusCode).toBe(401);
 
@@ -129,6 +148,12 @@ it('opens an actor-bound Work Object from Connexion and routes each web row back
     } }))).statusCode).toBe(200);
     const legacyPreview = new URL(previews.at(-1).metadata.entity_payload.attributes.full_size_preview.preview_url);
     expect((await app.inject({ url: '/connexion/tableau/donnees', headers: { authorization: `Bearer ${legacyPreview.hash.slice(1)}` } })).json().filterColumn).toBe(1);
+
+    rejectCard = true;
+    expect((await signed('/slack/events', JSON.stringify({ ...dm, event_id: 'EvFallback', event: { ...dm.event, ts: '123.09' } }))).statusCode).toBe(200);
+    await drain();
+    expect(updates.at(-1).ts).toBe(posts.at(-1)!.ts);
+    expect(updates.at(-1).blocks.some((block: any) => block.type === 'table')).toBe(true);
   } finally { await app.close(); await db.close(); }
 });
 
@@ -165,7 +190,7 @@ it('opens a channel list without Connexion and reveals the original Slack page f
   };
   const panel = createTablePanels(config, sql, id => id === project.id ? project : undefined, fetcher);
   const registry = new ModuleRegistry([project], undefined, panel), jobs = new JobStore(sql);
-  const app = createServer(config, jobs, registry), slack = new Slack(config.SLACK_BOT_TOKEN, fetcher);
+  const app = createServer(config, jobs, registry), slack = new Slack(config.SLACK_BOT_TOKEN, fetcher, true);
   function signed(path: string, payload: unknown) {
     const timestamp = String(Math.floor(Date.now() / 1000));
     const json = JSON.stringify(payload);
@@ -189,14 +214,15 @@ it('opens a channel list without Connexion and reveals the original Slack page f
     await drain();
     const menu = posts[0];
     const launcher = menu.blocks.flatMap((block: any) => block.child_blocks ?? [])
-      .flatMap((block: any) => block.elements ?? []).find((item: any) => item.action_id?.startsWith('core:table_panel~'));
+      .flatMap((block: any) => block.elements ?? []).find((item: any) => item.text?.text.includes('Tableau Slack'));
+    expect(launcher.action_id).toMatch(/^project:controls~/);
+    expect(menu.blocks.some((block: any) => block.type === 'table')).toBe(false);
     const click = (user: string) => signed('/slack/actions', { type: 'block_actions', team: { id: actor.team }, user: { id: user },
       channel: { id: actor.channel }, message: { ts: menu.ts, thread_ts: actor.thread }, actions: [launcher] });
     expect((await click('UBOB')).statusCode).toBe(200);
     await drain();
-    expect(posts).toHaveLength(1);
-    expect((await click(actor.user)).statusCode).toBe(200);
-    await drain();
+    expect(posts).toHaveLength(2);
+    expect(updates).toHaveLength(0);
     const card = posts[1], entity = card.metadata.entities[0];
     expect(card).toMatchObject({ channel: actor.channel, thread_ts: actor.thread });
     expect(JSON.stringify(card)).not.toContain('example.test/ticket');

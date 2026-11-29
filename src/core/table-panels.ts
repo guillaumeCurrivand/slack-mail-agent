@@ -148,20 +148,23 @@ export function createTablePanels(config: PanelConfig, database: Sql, findModule
     }
   }
 
-  return { supports, open, registerRoutes,
+  async function publish(actor: Actor, eventId: string, sql: Sql, messenger: Messenger, target: MenuTarget) {
+    const content = await savedMenuContent(sql, actor, target);
+    if (!content?.table?.rows.length || content.workObject || !await canRead(actor, content)) return;
+    const id = uid(), channel = /^[CG]/.test(actor.channel);
+    const source = { ...target, revision: revision(content), ...(channel && actor.thread ? { thread: actor.thread } : {}) };
+    await new Navigation(sql, messenger).show(channel ? actor : { ...actor, thread: undefined }, eventId, {
+      text: 'Ouvrez la carte pour consulter le tableau interactif.',
+      tableSource: source, workObject: { id, type: tableType, url: url(tableType, id), title: 'Tableau interactif' },
+    }, null);
+  }
+
+  return { supports, open, registerRoutes, publish,
     async launch(actor: Actor, eventId: string, sql: Sql, messenger: Messenger, value: unknown, timestamp: unknown) {
-      const navigation = new Navigation(sql, messenger);
-      const bound = await navigation.boundTarget(actor, value, timestamp);
+      const bound = await new Navigation(sql, messenger).boundTarget(actor, value, timestamp);
       if (bound?.value !== 'table') return;
-      const content = await savedMenuContent(sql, actor, bound.target);
-      if (!content?.table?.rows.length || content.workObject || !await canRead(actor, content)) return;
-      const id = uid(), channel = /^[CG]/.test(actor.channel);
-      const source = { ...bound.target, revision: revision(content), ...(channel && actor.thread ? { thread: actor.thread } : {}) };
       try {
-        await navigation.show(channel ? actor : { ...actor, thread: undefined }, eventId, {
-          text: 'Ouvrez la carte pour consulter le tableau interactif. Le tableau d’origine reste disponible dans Slack.',
-          tableSource: source, workObject: { id, type: tableType, url: url(tableType, id), title: 'Tableau interactif' },
-        }, null);
+        await publish(actor, eventId, sql, messenger, bound.target);
       } catch (error) {
         if (!(error instanceof SlackDeliveryRejected) || !['invalid_metadata_format', 'invalid_metadata_schema', 'missing_scope'].includes(error.code ?? '')) throw error;
         await messenger.send(actor, { text: unavailable });
