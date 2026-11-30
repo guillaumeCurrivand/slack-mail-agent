@@ -34,6 +34,18 @@ Commencez par la [vérification en DM](factures.md#vérification-après-activati
 
 La sélection d’un libellé dans une boîte connectée à Courrier utilise les réglages et permissions existants. Activez `mail` et `factures`. Au démarrage, l’app crée la table de sélection personnelle. Vérifiez **Factures → Utiliser ma boîte Courrier** et le retrait du libellé dans un DM. Voir [le parcours Courrier](factures.md#utiliser-ma-boîte-courrier).
 
+### Activation de la collecte Google Cloud
+
+Déployez la version qui contient le collecteur sur `main`. Dans le `.env` du VPS, ajoutez `FACTURES_CLOUD_BILLING_ACCOUNT` et `FACTURES_CLOUD_INGEST_TOKEN` en conservant la configuration de production qui autorise les destinataires Slack. L’app crée sa table au démarrage. Le proxy doit accepter les PDF destinés à `POST /factures/google-cloud/AAAA-MM/NUMERO` jusqu’à 10 Mio et garder l’en-tête `Authorization` hors de ses journaux.
+
+```sh
+cd /opt/slack-mail-agent &&
+git pull --ff-only origin main &&
+bash scripts/deploy.sh
+```
+
+En présence du déploiement automatique, appliquez ces deux variables par une recréation du seul conteneur `app` après le passage du commit. Lancez l’import ponctuel depuis le poste de collecte, demandez le relevé du mois en DM et ouvrez le PDF. Vérifiez aussi que le même import ne crée qu’une ligne. [Configuration du poste](factures.md#collecter-les-pdf-google-cloud)
+
 ## Mention replies
 
 Use the existing message.im, message.channels and message.groups subscriptions in the [Slack manifest](../slack-manifest.json). In a channel, invite the bot and select its Slack mention from autocomplete. No new scopes, database migration or environment variables are required. General AI questions use the existing OpenAI configuration. Private Documentation answers also need the workbook setup below.

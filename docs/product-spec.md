@@ -10,6 +10,8 @@ The optional [HyperDX module](hyperdx.md) delivers daily service error and warni
 
 The optional [Factures module](factures.md) pilots monthly Anthropic billing collection from a Gmail label in the existing production mailbox. It serves authorized Slack recipients in private DMs and can send a scheduled recap or archive attached PDFs in an operator-configured Drive folder. The module owns its Google authorization and delivery state.
 
+Factures can also accept PDFs collected from an operator-authorized Google Cloud billing account. It groups them by billing period and gives the existing production recipients expiring private download links. Collection uses a dedicated Chrome profile outside the Slack process. [Google Cloud collection contract](factures.md#collecter-les-pdf-google-cloud)
+
 In a private DM, a user can also authorize Factures to read one Gmail label through their existing Courrier connection. Courrier retains credential ownership and the personal report is visible only to that user. Scheduled deliveries and Drive archival use the dedicated mailbox. See [the Factures contract](factures.md#utiliser-ma-boîte-courrier).
 
 The optional [Connexion module](connexion.md) gives each user a private overview of their registered accounts and accessible team integrations. Its controls open the responsible module's management screen. Connection, replacement and disconnection retain the originating module's authorization and confirmation rules.

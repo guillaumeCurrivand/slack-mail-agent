@@ -148,6 +148,58 @@ it('defers the Paris schedule, archives one PDF across definite and uncertain re
   expect(send.mock.lastCall?.[1].text).toContain('/file/d/fixed-pdf/view');
 });
 
+it('imports one Google Cloud PDF for its billing month and links it only from authorized private reports', async () => {
+  const secret = 'a'.repeat(43);
+  const settings = { ...env, FACTURES_CLOUD_BILLING_ACCOUNT: 'ABCDEF-123456-ABCDEF', FACTURES_CLOUD_INGEST_TOKEN: secret };
+  const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async request => provider(request));
+  const registry = createModules(readConfig(settings), sql, settings);
+  await registry.all()[0]!.initialize!(sql);
+  const server = createServer(appConfig, new JobStore(sql), registry);
+  const pdf = Buffer.from('%PDF-1.7\nOctober fixture\n%%EOF\n');
+  async function importInvoice(body: Buffer, authorization = `Bearer ${secret}`, issued = '2026-11-01') {
+    return server.inject({ method: 'POST', url: '/factures/google-cloud/2026-10/GCP0001', payload: body,
+      headers: { authorization, 'content-type': 'application/pdf', 'x-invoice-issued-on': issued } });
+  }
+  const send = vi.fn();
+  async function requestReport(eventId: string, user: string, month: string) {
+    const payload = JSON.stringify({ type: 'event_callback', team_id: 'TTEAM', event_id: eventId,
+      event: { type: 'message', channel_type: 'im', user, channel: 'DPRIVATE', text: `factures ${month}`, ts: '1.2' } });
+    const ts = String(Math.floor(Date.now() / 1000));
+    const signature = createHmac('sha256', 'fake').update(`v0:${ts}:${payload}`).digest('hex');
+    const response = await server.inject({ method: 'POST', url: '/slack/events', payload,
+      headers: { 'content-type': 'application/json', 'x-slack-signature': `v0=${signature}`, 'x-slack-request-timestamp': ts } });
+    expect(response.statusCode).toBe(200);
+    const job = (await sql.query('SELECT * FROM jobs WHERE id=$1', [`slack:${eventId}`])).rows[0];
+    await dispatchJob(sql, appConfig, registry, { send }, job);
+    return send.mock.lastCall?.[1] as AgentMessage;
+  }
+  try {
+    expect((await importInvoice(pdf, 'Bearer wrong')).statusCode).toBe(401);
+    expect((await importInvoice(pdf, `Bearer ${secret}`, '2026-12-01')).statusCode).toBe(400);
+    expect((await importInvoice(Buffer.from('invalid'))).statusCode).toBe(400);
+    expect((await importInvoice(pdf)).statusCode).toBe(201);
+    expect((await importInvoice(pdf)).json()).toEqual({ imported: false });
+    expect((await importInvoice(Buffer.from('%PDF-1.7\nchanged\n%%EOF\n'))).statusCode).toBe(409);
+
+    expect((await requestReport('CLOUD-DENIED', 'UBOB', '2026-10')).table).toBeUndefined();
+    expect(JSON.stringify((await requestReport('CLOUD-NOVEMBER', 'UALICE', '2026-11')).table)).not.toContain('Google Cloud');
+    const october = await requestReport('CLOUD-OCTOBER', 'UALICE', '2026-10');
+    expect(october.table?.rows).toHaveLength(1);
+    const row = october.table!.rows[0]!;
+    expect(row.slice(0, 3)).toEqual(['Google Cloud', '01/11/2026', 'PDF collecté']);
+    const download = new URL((row[3] as { url: string }[])[0]!.url);
+    const filePath = `${download.pathname}/contenu`;
+    expect((await server.inject(filePath)).statusCode).toBe(401);
+    const bytes = await server.inject({ url: filePath, headers: { authorization: `Bearer ${download.hash.slice(1)}` } });
+    expect(bytes.statusCode).toBe(200);
+    expect(bytes.rawPayload).toEqual(pdf);
+    expect(bytes.headers['content-disposition']).toContain('Google-Cloud-2026-10-GCP0001.pdf');
+  } finally {
+    fetcher.mockRestore();
+    await server.close();
+  }
+});
+
 it('opts in to one Courrier label through a signed private menu and stops on removal or replacement of the connection', async () => {
   const key = Buffer.alloc(32, 5), vault = new Vault(key);
   const alice = { team: 'TPERSONAL', user: 'UALICE', channel: 'DALICE' };

@@ -7,6 +7,7 @@ import { monthPattern, parisMonth, parisTime, shiftMonth } from './calendar.js';
 import { openInvoiceArchive, readArchiveConfig } from './drive.js';
 import { findBillingEmails, MissingInvoiceLabel, openBillingMailbox, readFacturesConfig, readInvoicePdf, type BillingEmail } from './gmail.js';
 import { changeCourrierSource, courrierMenu, personalBilling, selectedSource, sourceActions, sourceSchema, type CourrierSource } from './courrier.js';
+import type { CloudInvoice, createCloudInvoices } from './google-cloud.js';
 
 export { readArchiveConfig, readFacturesConfig };
 
@@ -18,18 +19,23 @@ const summarize = (period: string) => `Factures · ${periods.format(parisTime(pe
 const labels = { pdf: 'PDF joint', portail: 'Lien vers le portail', 'à vérifier': 'Document à vérifier' };
 const back = [{ label: 'Retour aux factures', page: 'main' }];
 const emailLine = (email: BillingEmail) => `• ${escapeCardValue(email.provider)} · ${dates.format(email.date)} · ${labels[email.document]} · [Mail source](${email.source})`;
-const summarizeLines = (lines: string[]) => (lines.length ? lines.slice(0, 12).join('\n') : 'Aucun e-mail de facturation repéré.')
-  + (lines.length > 12 ? `\n${lines.length - 12} autre(s) e-mail(s) dans le libellé Gmail.` : '');
-const invoiceList = (emails: BillingEmail[], prose: boolean): Pick<MenuPage, 'text' | 'table'> => {
-  if (prose || !emails.length) return { text: summarizeLines(emails.map(emailLine)) };
-  return { text: `${emails.length} e-mail(s) de facturation repéré(s).`, table: {
+const cloudLine = (invoice: CloudInvoice) => `• Google Cloud · ${dates.format(invoice.date)} · [Télécharger le PDF](${invoice.download})`;
+const summarizeLines = (lines: string[], cloud = false) => (lines.length ? lines.slice(0, 12).join('\n') : 'Aucun e-mail de facturation repéré.')
+  + (lines.length > 12 ? `\n${lines.length - 12} autre(s) ${cloud ? 'document(s) de facturation' : 'e-mail(s) dans le libellé Gmail'}.` : '');
+const invoiceList = (emails: BillingEmail[], prose: boolean, cloud: CloudInvoice[] = []): Pick<MenuPage, 'text' | 'table'> => {
+  if (prose || (!emails.length && !cloud.length)) return { text: summarizeLines([...cloud.map(cloudLine), ...emails.map(emailLine)], !!cloud.length) };
+  const text = `${emails.length} e-mail(s) de facturation repéré(s).` + (cloud.length ? ` ${cloud.length} facture(s) Google Cloud.` : '');
+  return { text, table: {
     columns: ['Fournisseur', 'Date', 'Document', 'Source'], literalText: true,
-    rows: emails.map(email => [email.provider, dates.format(email.date), labels[email.document], [{ text: 'Mail source', url: email.source }]]),
+    rows: [
+      ...cloud.map(invoice => ['Google Cloud', dates.format(invoice.date), 'PDF collecté', [{ text: 'Télécharger le PDF', url: invoice.download }]]),
+      ...emails.map(email => [email.provider, dates.format(email.date), labels[email.document], [{ text: 'Mail source', url: email.source }]]),
+    ],
   } };
 };
 
 export function createFacturesModule(config: ReturnType<typeof readFacturesConfig> | undefined, archive: ReturnType<typeof readArchiveConfig>, team: string,
-  fetcher = fetch, now = Date.now, courrier?: CourrierSource): AssistantModule {
+  fetcher = fetch, now = Date.now, courrier?: CourrierSource, cloud?: ReturnType<typeof createCloudInvoices>): AssistantModule {
   const recipients = [...new Set(config?.recipients)];
   const identity: IntegrationActor = { kind: 'integration', team, integration: 'factures' };
   const privateAccess = (actor: Actor) => actor.team === team && /^D[A-Z0-9]+$/.test(actor.channel);
@@ -41,14 +47,14 @@ export function createFacturesModule(config: ReturnType<typeof readFacturesConfi
     if (text === 'mois dernier') return shiftMonth(current, -1);
   };
 
-  async function report(period: string, sql: Sql, format: 'table' | 'prose' | 'scheduled'): Promise<MenuPage> {
+  async function report(period: string, sql: Sql, format: 'table' | 'prose' | 'scheduled', documents: CloudInvoice[]): Promise<MenuPage> {
     if (!config) throw new Error('Factures pilot is disabled.');
     const mailbox = await openBillingMailbox(config, fetcher);
     const emails = await findBillingEmails(config, period, mailbox);
     const save = format === 'scheduled' && archive && emails.some(email => email.pdfs.length) ? await openInvoiceArchive(archive, sql, team, fetcher) : undefined;
-    let list = invoiceList(emails, format !== 'table');
+    let list = invoiceList(emails, format !== 'table', documents);
     if (save) {
-      const lines: string[] = [];
+      const lines = documents.map(cloudLine);
       for (const email of emails) {
         const files = new Set<string>();
         for (const part of email.pdfs) {
@@ -59,7 +65,7 @@ export function createFacturesModule(config: ReturnType<typeof readFacturesConfi
           + [...files].slice(0, 2).map((url, index) => ` · [PDF Drive ${index + 1}](${url})`).join('')
           + (files.size > 2 ? ` · [Tous les PDF](https://drive.google.com/drive/folders/${archive!.folder})` : ''));
       }
-      list = { text: summarizeLines(lines) };
+      list = { text: summarizeLines(lines, !!documents.length) };
     }
     const found = new Set(emails.map(email => email.provider));
     const missing = config.providers.filter(provider => !found.has(provider.name)).map(provider => provider.name);
@@ -67,12 +73,15 @@ export function createFacturesModule(config: ReturnType<typeof readFacturesConfi
     return { kind: summarize(period), ...list, text: list.text + outstanding, links: back };
   }
 
-  async function readReport(period: string, sql: Sql, prose = false) {
-    try { return await report(period, sql, prose ? 'prose' : 'table'); }
+  async function readReport(period: string, sql: Sql, recipient: string, prose = false) {
+    const documents = await cloud?.list(period, recipient) ?? [];
+    try { return await report(period, sql, prose ? 'prose' : 'table', documents); }
     catch (error) {
+      const list = documents.length ? invoiceList([], prose, documents) : undefined;
+      const warning = error instanceof MissingInvoiceLabel ? 'Le libellé Gmail configuré est introuvable. Demandez à l’administrateur de vérifier son nom.'
+        : 'La boîte Factures est indisponible. Demandez à l’administrateur de vérifier la connexion Google.';
       return { kind: summarize(period),
-        text: error instanceof MissingInvoiceLabel ? 'Le libellé Gmail configuré est introuvable. Demandez à l’administrateur de vérifier son nom.'
-          : 'La boîte Factures est indisponible. Demandez à l’administrateur de vérifier la connexion Google.',
+        ...list, text: list ? `${list.text}\n\n${warning}` : warning,
         links: back };
     }
   }
@@ -87,12 +96,13 @@ export function createFacturesModule(config: ReturnType<typeof readFacturesConfi
         return { kind: `${summarize(period)} · Courrier`, ...list, text, links: back };
       }
     }
-    return !personalOnly && pilotAccess(actor) ? readReport(period, sql, prose) : { kind: 'Factures', text: notAllowed, links: back };
+    return !personalOnly && pilotAccess(actor) ? readReport(period, sql, actor.user, prose) : { kind: 'Factures', text: notAllowed, links: back };
   }
 
   return {
     id: 'factures', name: 'Factures', description: 'Retrouver les e-mails de facturation et les PDF archivés', help: { text: guide },
     menuActions: sourceActions,
+    registerRoutes: cloud?.registerRoutes,
     async connections(actor, sql) {
       const entries: ConnectionItem[] = [];
       if (!privateAccess(actor)) return entries;
@@ -116,7 +126,7 @@ export function createFacturesModule(config: ReturnType<typeof readFacturesConfi
         return privateReport(actor, periodFor(page === 'personal_current' ? 'ce mois' : 'mois dernier', at)!, sql, true);
       }
       const month = periodFor(page === 'current' ? 'ce mois' : page === 'previous' ? 'mois dernier' : page, at);
-      if (month && pilotAccess(actor)) return readReport(month, sql);
+      if (month && pilotAccess(actor)) return readReport(month, sql, actor.user);
       return { kind: 'Factures', text: 'Choisissez la boîte de facturation à consulter.', links: [
         ...(courrier ? [{ label: 'Utiliser ma boîte Courrier', page: 'personal' }] : []),
         ...(pilotAccess(actor) ? [{ label: 'Production · Mois dernier', page: 'previous' }, { label: 'Production · Ce mois', page: 'current' }] : []),
@@ -145,6 +155,7 @@ export function createFacturesModule(config: ReturnType<typeof readFacturesConfi
     },
     async initialize(sql) {
       await sql.query(sourceSchema);
+      await cloud?.initialize();
       await sql.query(`CREATE TABLE IF NOT EXISTS factures_deliveries (
         team text NOT NULL, period text NOT NULL, recipient text NOT NULL, state text NOT NULL, PRIMARY KEY(team,period,recipient))`);
       await sql.query(`CREATE TABLE IF NOT EXISTS factures_archives (
@@ -171,7 +182,7 @@ export function createFacturesModule(config: ReturnType<typeof readFacturesConfi
         !monthPattern.test(period) || period !== shiftMonth(current, -1) || !recipients.includes(recipient)) return;
       const keys = [team, period, recipient];
       if ((await sql.query('SELECT 1 FROM factures_deliveries WHERE team=$1 AND period=$2 AND recipient=$3', keys)).rows.length) return;
-      const message = await report(period, sql, 'scheduled');
+      const message = await report(period, sql, 'scheduled', await cloud?.list(period, recipient) ?? []);
       const claim = await sql.query(`INSERT INTO factures_deliveries(team,period,recipient,state) VALUES($1,$2,$3,'sending')
         ON CONFLICT DO NOTHING RETURNING recipient`, keys);
       if (!claim.rows.length) return;

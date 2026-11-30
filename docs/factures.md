@@ -38,6 +38,24 @@ Pour ajouter des fournisseurs, remplacez le réglage du pilote par `FACTURES_PRO
 
 Renseignez ensemble `FACTURES_DRIVE_FOLDER_ID` et `FACTURES_DRIVE_SERVICE_ACCOUNT_JSON`. Activez l’API Drive pour ce compte de service et limitez son accès au dossier autorisé dans un Drive partagé. Vérifiez avant activation que les destinataires Slack disposent des droits nécessaires sur le dossier. Le module ne change pas le partage. Le récapitulatif planifié copie les PDF joints admissibles de 10 Mio maximum et fournit leurs liens Drive. La consultation à la demande n’écrit aucun fichier. Les documents derrière un portail restent accessibles depuis le mail source. Les copies se dédupliquent sur le contenu dans le dossier configuré et les reprises conservent le même identifiant Drive.
 
+## Collecter les PDF Google Cloud
+
+Le relevé de production peut inclure les factures PDF de la console Google Cloud. La facture est rattachée au mois de consommation, même si Google l’émet le mois suivant. Le lien de téléchargement dure 30 minutes. Rouvrez le relevé en DM pour obtenir un nouveau lien. Les PDF restent dans la base de Mayassistant et le parcours Courrier personnel utilise ses propres relevés.
+
+Le collecteur s’exécute sur un poste avec Chrome et Node 24 ou ultérieur. Utilisez un profil Chrome dédié au compte Google autorisé à consulter les documents de facturation. Pour l’accès au compte, le rôle **Lecteur de compte de facturation** permet la consultation des documents. Le collecteur attend une intervention lorsque Google demande une nouvelle authentification. [Autorisations Google Cloud Billing](https://docs.cloud.google.com/billing/docs/how-to/get-invoice#permissions-required-to-access-billing-and-payments-documents)
+
+1. Configurez `FACTURES_CLOUD_BILLING_ACCOUNT` et `FACTURES_CLOUD_INGEST_TOKEN` dans le `.env` privé de Mayassistant. Utilisez un jeton Base64url aléatoire de 32 octets et gardez les destinataires Slack de production configurés. [Déploiement](deployment.md#activation-de-la-collecte-google-cloud)
+2. Sur le poste, installez les dépendances du dépôt avec `npm ci`. Préparez un fichier d’environnement privé, hors du dépôt. Renseignez les deux mêmes variables, `FACTURES_CLOUD_APP_URL` avec l’origine HTTPS de Mayassistant et, si nécessaire, `FACTURES_CLOUD_GOOGLE_USER` avec l’adresse du compte Google. Le profil Chrome est stocké dans `.mayassistant-google-cloud` sous le répertoire utilisateur, ou dans `FACTURES_CLOUD_PROFILE_DIR` si défini.
+3. Depuis le dépôt, lancez le mode `--login`, connectez-vous dans le profil dédié puis fermez Chrome. Lancez ensuite une collecte ponctuelle d’un mois disponible dans les transactions récentes. Pour le pilote, la facture d’octobre 2026 doit figurer dans **Factures → Production · Mois dernier** ou dans `factures 2026-10` lorsque la source active est Production.
+
+```powershell
+node --env-file="$env:USERPROFILE/.mayassistant-google-cloud.env" scripts/factures-google-cloud.mjs --login
+node --env-file="$env:USERPROFILE/.mayassistant-google-cloud.env" scripts/factures-google-cloud.mjs --month 2026-10
+node --env-file="$env:USERPROFILE/.mayassistant-google-cloud.env" scripts/factures-google-cloud.mjs --watch
+```
+
+Le mode `--watch` vérifie les deux derniers mois clos à son démarrage puis toutes les 12 heures tant que le poste et le collecteur fonctionnent. Gardez ce processus actif sur un poste de confiance ou installez-le comme tâche au démarrage. Une nouvelle lecture du même numéro avec les mêmes octets ne crée pas de doublon. Un PDF modifié sous un numéro déjà importé demande une vérification. La taille maximale d’un PDF est de 10 Mio. [Décision de collecte](adr/0016-factures-google-cloud.md)
+
 ## Vérification après activation
 
 Ouvrez le module avec un utilisateur autorisé et demandez un mois avec un reçu connu. Comparez le résultat au libellé Gmail. Testez le même accès avec un autre utilisateur pour vérifier le refus. Activez ensuite le récapitulatif si souhaité et vérifiez la réception du DM privé et, si configuré, l’ouverture du PDF archivé. Le démarrage crée les tables nécessaires automatiquement. [Déploiement de Mayassistant](deployment.md#activation-du-module-factures)

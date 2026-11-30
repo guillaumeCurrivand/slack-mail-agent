@@ -17,6 +17,7 @@ import { createYousignModule } from '../modules/yousign/index.js';
 import { readDevelopmentConfig } from '../modules/development/config.js';
 import { createDevelopmentModule } from '../modules/development/index.js';
 import { createFacturesModule, readArchiveConfig, readFacturesConfig } from '../modules/factures/index.js';
+import { createCloudInvoices, readCloudInvoicesConfig } from '../modules/factures/google-cloud.js';
 import { createConnexionModule } from '../modules/connexion/index.js';
 import { createTablePanels } from '../core/table-panels.js';
 import type { AssistantModule } from '../core/modules.js';
@@ -31,8 +32,12 @@ export function createModules(config: Config, sql: Sql, env: NodeJS.ProcessEnv =
       const courrier = config.enabledModules.includes('mail') ? createMailFacturesSource(readMailConfig(env)) : undefined;
       const pilot = !courrier || ['FACTURES_GOOGLE_CLIENT_ID', 'FACTURES_GOOGLE_CLIENT_SECRET', 'FACTURES_GOOGLE_REFRESH_TOKEN',
         'FACTURES_SLACK_USER_IDS'].some(key => env[key]?.trim()) || env.FACTURES_MONTHLY_ENABLED === 'true';
-      return createFacturesModule(pilot ? readFacturesConfig(env) : undefined, readArchiveConfig(env), config.SLACK_TEAM_ID,
-        fetch, Date.now, courrier);
+      const billing = pilot ? readFacturesConfig(env) : undefined;
+      const cloudConfig = readCloudInvoicesConfig(env);
+      if (cloudConfig && !billing) throw new Error('Google Cloud invoices require the Factures production recipients.');
+      const cloud = cloudConfig && billing ? createCloudInvoices(cloudConfig, sql, { team: config.SLACK_TEAM_ID,
+        publicUrl: config.PUBLIC_URL, signingSecret: config.SLACK_SIGNING_SECRET, recipients: billing.recipients }) : undefined;
+      return createFacturesModule(billing, readArchiveConfig(env), config.SLACK_TEAM_ID, fetch, Date.now, courrier, cloud);
     },
     mail: () => createMailModule({ ...readMailConfig(env), PUBLIC_URL: config.PUBLIC_URL }, sql, config.SLACK_BOT_TOKEN),
     documentation: () => createDocumentationModule(sql, readQuestionConfig(env), config.SLACK_BOT_TOKEN, configuredWorkbook(env, config.SLACK_TEAM_ID)),
