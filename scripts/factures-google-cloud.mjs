@@ -65,7 +65,9 @@ async function findPeriod(frame, period) {
 async function downloadInvoice(page, frame, button) {
   const pending = page.waitForEvent('download', { timeout: 20_000 }).catch(() => undefined);
   await button.click();
-  const action = frame.getByText(/(?:télécharger|download).*PDF|^PDF$|^Télécharger la facture$/i).filter({ visible: true }).first();
+  const action = frame.getByRole('menuitem', { name: /^Téléchargement$/i })
+    .or(frame.getByText(/(?:télécharger|download).*PDF|^PDF$|^Télécharger la facture$/i))
+    .filter({ visible: true }).first();
   const openMenu = action.waitFor({ state: 'visible', timeout: 5_000 }).then(() => action, () => undefined);
   const result = await Promise.race([pending, openMenu]);
   if (result === action) await action.click();
