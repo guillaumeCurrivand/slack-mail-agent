@@ -7,9 +7,10 @@ const providerConfig = z.object({
   name: z.string().trim().min(1).max(80).regex(/^[\p{L}\p{N} .()&'_-]+$/u),
   senders: senderAddresses,
   subjectMatches: z.array(z.string().trim().min(3).max(100)).min(1).max(12),
+  requirePdf: z.boolean().optional(),
 });
 export function readFacturesConfig(env: NodeJS.ProcessEnv) {
-  const providers = env.FACTURES_PROVIDERS?.trim() ? z.array(providerConfig).min(1).max(40).parse(JSON.parse(env.FACTURES_PROVIDERS))
+  const providers: z.infer<typeof providerConfig>[] = env.FACTURES_PROVIDERS?.trim() ? z.array(providerConfig).min(1).max(40).parse(JSON.parse(env.FACTURES_PROVIDERS))
     : [{ name: 'Anthropic', senders: senderAddresses.parse(env.FACTURES_ANTHROPIC_SENDERS?.split(',').map(value => value.trim())),
       subjectMatches: ['your receipt from anthropic', 'invoice from anthropic', 'facture anthropic', 'anthropic invoice', 'anthropic receipt'] }];
   if (new Set(providers.map(provider => provider.name.toLowerCase())).size !== providers.length) throw new Error('Duplicate Factures provider.');
@@ -124,10 +125,11 @@ export async function findBillingEmails(config: { mailbox: string; providers?: F
       const matches = config.providers?.filter(provider => provider.senders.includes(address) &&
         provider.subjectMatches.some(phrase => subject.includes(phrase.toLowerCase())));
       if (matches && matches.length !== 1) continue;
+      const pdfs = pdfParts(message.payload);
+      if (matches?.[0]?.requirePdf && !pdfs.length) continue;
       const key = header('message-id') || message.id;
       if (seen.has(key)) continue;
       seen.add(key);
-      const pdfs = pdfParts(message.payload);
       emails.push({
         id: message.id, provider: matches?.[0]?.name ?? (mailboxAddress.safeParse(address).success ? address : 'Gmail'), date: new Date(date),
         pdfs, document: pdfs.length ? 'pdf' : hasInvoiceLink(message.payload) ? 'portail' : 'à vérifier',

@@ -27,6 +27,8 @@ Pour utiliser uniquement les boîtes Courrier, activez `factures` et `mail` et g
 
 Pour ajouter des fournisseurs, remplacez le réglage du pilote par `FACTURES_PROVIDERS`, un tableau JSON. Chaque entrée donne le nom de suivi, les adresses exactes vérifiées et des fragments distinctifs de l’objet. Ajoutez aussi ces mails au filtre Gmail. Un même expéditeur peut servir plusieurs fournisseurs si chaque objet identifie une seule règle.
 
+La valeur facultative `"requirePdf": true` limite une règle aux messages contenant un PDF en pièce jointe. Pour Hyperping, un expéditeur autorisé peut transmettre le justificatif original à la boîte Production avec l’objet **Facture Hyperping**. Le message doit porter le libellé **Factures outils**. Le relevé rattache le message au mois où il est arrivé dans Gmail.
+
 ```json
 [
   {"name":"Anthropic","senders":["anthropic-receipts@example.com"],"subjectMatches":["Your receipt from Anthropic"]},

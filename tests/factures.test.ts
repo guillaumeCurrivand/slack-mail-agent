@@ -59,10 +59,32 @@ function provider(request: string | URL | Request) {
 
 it('registers the opt-in module and goes through signed DM routing, verifying the account before reading', async () => {
   expect(createModules(appConfig, sql, env).text('factures aide')).toMatchObject({ module: 'factures', payload: { text: 'help' } });
-  const fetcher = vi.fn(async (request: string | URL | Request) => provider(request));
+  const hyperping = {
+    d4: { from: 'finance@example.test', subject: 'Facture Hyperping janvier', pdf: true },
+    d5: { from: 'finance@example.test', subject: 'Facture Hyperping février', pdf: false },
+    d6: { from: 'alerts@example.test', subject: 'Facture Hyperping janvier', pdf: true },
+    d7: { from: 'finance@example.test', subject: 'Facture Autre fournisseur', pdf: true },
+  };
+  const fetcher = vi.fn(async (request: string | URL | Request) => {
+    const url = new URL(String(request));
+    if (url.pathname.endsWith('/users/me/messages')) {
+      expect(url.searchParams.get('labelIds')).toBe('Label_1');
+      expect(url.searchParams.get('q')).toContain('from:finance@example.test');
+      const { messages } = await provider(request).json();
+      return Response.json({ messages: [...messages, ...Object.keys(hyperping).map(id => ({ id }))] });
+    }
+    const id = url.pathname.split('/').at(-1) as keyof typeof hyperping;
+    const message = hyperping[id];
+    if (!message) return provider(request);
+    return Response.json({ id, labelIds: ['Label_1'], internalDate: String(Date.parse('2026-11-23T12:00:00Z')), payload: {
+      headers: [{ name: 'From', value: message.from }, { name: 'Subject', value: message.subject }],
+      parts: message.pdf ? [{ filename: 'invoice.pdf', mimeType: 'application/pdf', body: { attachmentId: 'pdf', size: file.length } }] : [],
+    } });
+  });
   const config = readFacturesConfig({ ...env, FACTURES_PROVIDERS: JSON.stringify([
     { name: 'Anthropic', senders: ['receipts@example.test'], subjectMatches: ['Your receipt from Anthropic'] },
     { name: 'Vercel', senders: ['billing@example.test'], subjectMatches: ['Vercel invoice'] },
+    { name: 'Hyperping', senders: ['finance@example.test'], subjectMatches: ['Facture Hyperping'], requirePdf: true },
   ]) });
   const module = createFacturesModule(config, undefined, 'TTEAM', fetcher);
   const registry = new ModuleRegistry([module]);
@@ -92,6 +114,11 @@ it('registers the opt-in module and goes through signed DM routing, verifying th
     expect(rows).toContain('#all/a1');
     expect(rows).not.toContain('#all/b2');
     expect(rows).not.toContain('#all/c3');
+    expect(rows).toContain('Hyperping');
+    expect(rows).toContain('#all/d4');
+    expect(rows).not.toContain('#all/d5');
+    expect(rows).not.toContain('#all/d6');
+    expect(rows).not.toContain('#all/d7');
     expect(fetcher.mock.calls.map(([request]) => String(request))).not.toContainEqual(expect.stringContaining('/attachments/'));
     fetcher.mockClear();
     fetcher.mockImplementation(async request => String(request).endsWith('/profile') ? Response.json({ emailAddress: 'other@example.test' }) : provider(request));
