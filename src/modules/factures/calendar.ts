@@ -3,7 +3,16 @@ const calendar = new Intl.DateTimeFormat('sv-SE', { timeZone: paris, year: 'nume
 const parisOffset = new Intl.DateTimeFormat('en', { timeZone: paris, timeZoneName: 'longOffset' });
 
 export const monthPattern = /^20\d{2}-(?:0[1-9]|1[0-2])$/;
+export const yearPattern = /^20\d{2}$/;
+export const allPeriods = 'all';
 export const parisMonth = (date: Date) => calendar.format(date).slice(0, 7);
+
+export function reportMonths(period: string) {
+  if (period === allPeriods) return;
+  const year = yearPattern.test(period);
+  const start = year ? `${period}-01` : period;
+  return { start, end: shiftMonth(start, year ? 12 : 1) };
+}
 
 export function shiftMonth(period: string, offset: number) {
   const [year, month] = period.split('-').map(Number);

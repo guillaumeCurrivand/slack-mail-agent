@@ -178,13 +178,24 @@ it('defers the Paris schedule, archives one PDF across definite and uncertain re
 it('imports one Google Cloud PDF for its billing month and links it only from authorized private reports', async () => {
   const secret = 'a'.repeat(43);
   const settings = { ...env, FACTURES_CLOUD_BILLING_ACCOUNT: 'ABCDEF-123456-ABCDEF', FACTURES_CLOUD_INGEST_TOKEN: secret };
-  const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async request => provider(request));
+  const fetcher = vi.spyOn(globalThis, 'fetch').mockImplementation(async request => {
+    const url = new URL(String(request));
+    if (url.pathname.endsWith('/users/me/messages')) {
+      const { messages } = await provider(request).json();
+      return Response.json({ messages: [...messages, { id: 'a4' }] });
+    }
+    if (url.pathname.endsWith('/messages/a4')) {
+      const message = await provider(request).json();
+      return Response.json({ ...message, internalDate: String(Date.parse('2025-12-31T23:00:00Z')) });
+    }
+    return provider(request);
+  });
   const registry = createModules(readConfig(settings), sql, settings);
   await registry.all()[0]!.initialize!(sql);
   const server = createServer(appConfig, new JobStore(sql), registry);
   const pdf = Buffer.from('%PDF-1.7\nOctober fixture\n%%EOF\n');
-  async function importInvoice(body: Buffer, authorization = `Bearer ${secret}`, issued = '2026-11-01') {
-    return server.inject({ method: 'POST', url: '/factures/google-cloud/2026-10/GCP0001', payload: body,
+  async function importInvoice(body: Buffer, authorization = `Bearer ${secret}`, issued = '2026-11-01', path = '2026-10/GCP0001') {
+    return server.inject({ method: 'POST', url: `/factures/google-cloud/${path}`, payload: body,
       headers: { authorization, 'content-type': 'application/pdf', 'x-invoice-issued-on': issued } });
   }
   const send = vi.fn();
@@ -207,6 +218,7 @@ it('imports one Google Cloud PDF for its billing month and links it only from au
     expect((await importInvoice(pdf)).statusCode).toBe(201);
     expect((await importInvoice(pdf)).json()).toEqual({ imported: false });
     expect((await importInvoice(Buffer.from('%PDF-1.7\nchanged\n%%EOF\n'))).statusCode).toBe(409);
+    expect((await importInvoice(pdf, undefined, '2026-01-01', '2025-12/GCP0002')).statusCode).toBe(201);
 
     expect((await requestReport('CLOUD-DENIED', 'UBOB', '2026-10')).table).toBeUndefined();
     expect(JSON.stringify((await requestReport('CLOUD-NOVEMBER', 'UALICE', '2026-11')).table)).not.toContain('Google Cloud');
@@ -221,6 +233,17 @@ it('imports one Google Cloud PDF for its billing month and links it only from au
     expect(bytes.statusCode).toBe(200);
     expect(bytes.rawPayload).toEqual(pdf);
     expect(bytes.headers['content-disposition']).toContain('Google-Cloud-2026-10-GCP0001.pdf');
+
+    const history = await requestReport('CLOUD-ALL', 'UALICE', 'toutes');
+    expect(history.table?.rows.map(row => row[0])).toEqual(['Anthropic', 'Google Cloud', 'Anthropic', 'Google Cloud']);
+    expect(history.table?.filters).toEqual([
+      { label: 'Année', values: ['2026', '2026', '2026', '2025'] },
+      { label: 'Mois', values: ['novembre 2026', 'octobre 2026', 'janvier 2026', 'décembre 2025'] },
+    ]);
+    const year = await requestReport('CLOUD-YEAR', 'UALICE', '2025');
+    expect(year.table?.rows.map(row => row.slice(0, 3))).toEqual([['Google Cloud', '01/01/2026', 'PDF collecté']]);
+    const restricted = await requestReport('CLOUD-ALL-DENIED', 'UBOB', 'toutes');
+    expect(restricted.table).toBeUndefined();
   } finally {
     fetcher.mockRestore();
     await server.close();
@@ -319,6 +342,13 @@ it('opts in to one Courrier label through a signed private menu and stops on rem
     expect(latest(bob).message.text).toContain('expiré');
     await click(alice, stamp, choice);
     expect(latest(alice).message.text).toContain('Mes factures');
+    await navigate('Toutes mes factures');
+    expect(latest(alice).message.table?.filters).toEqual([
+      { label: 'Année', values: ['2026'] }, { label: 'Mois', values: ['novembre 2026'] },
+    ]);
+    await dm(alice, 'menu');
+    await navigate('Factures');
+    expect(latest(alice).message.kind).toContain('Toutes les périodes');
     await dm(alice, 'factures 2026-11');
     expect(JSON.stringify(latest(alice).message.table?.rows)).toContain('authuser=alice%40example.test#all/a1');
     expect(JSON.stringify(latest(alice).message.table?.rows)).not.toContain('#all/b2');

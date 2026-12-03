@@ -4,7 +4,9 @@ Le pilote utilise `production@mayasquad.com` et les e-mails de facturation Anthr
 
 ## Consulter les factures
 
-Dans un DM avec Mayassistant, ouvrez **Menu → Factures** ou envoyez `factures mois dernier`, `factures ce mois` ou `factures 2026-11`. La carte **Tableau interactif** donne accès au relevé par fournisseur, date et type de document, avec une recherche. En DM, une mention comme `@Mayassistant factures Quels reçus as-tu trouvés pour 2026-11 ?` donne un récapitulatif en texte. Seuls les utilisateurs Slack configurés accèdent aux résultats. Un lien vers Gmail conserve les permissions de la boîte d’origine.
+Dans un DM avec Mayassistant, ouvrez **Menu → Factures** pour voir l’historique de production si vous y êtes autorisé. La carte **Tableau interactif** affiche les factures de la source choisie, des plus récentes aux plus anciennes, avec une recherche et des filtres **Année** et **Mois**. Choisissez **Tout afficher** dans un filtre pour le réinitialiser. **Voir la liste dans Slack** permet aussi de parcourir les résultats dans le DM.
+
+Envoyez `factures toutes`, `factures 2026`, `factures 2026-11`, `factures mois dernier` ou `factures ce mois` pour consulter directement une période. Ces commandes restent disponibles si le libellé est trop volumineux pour charger l’historique complet. En DM, une mention comme `@Mayassistant factures Quels reçus as-tu trouvés pour 2026-11 ?` donne un récapitulatif en texte. Les résultats restent réservés aux utilisateurs autorisés et un lien Gmail conserve les permissions de la boîte d’origine.
 
 Le résultat identifie les e-mails qui contiennent un PDF, les liens Stripe reconnus et les documents à vérifier. Il indique aussi pour quels fournisseurs configurés aucun mail n’a été trouvé. Le rapprochement avec les prélèvements et la collecte depuis les espaces clients restent manuels.
 
@@ -12,7 +14,7 @@ Le résultat identifie les e-mails qui contiennent un PDF, les liens Stripe reco
 
 Lorsque Courrier et Factures sont activés, ouvrez **Menu → Factures → Utiliser ma boîte Courrier → Choisir un libellé** dans votre DM. Choisissez un libellé de votre boîte Gmail déjà connectée à Courrier. Seuls les messages de ce libellé alimentent votre relevé Courrier, avec leur date, leur expéditeur et un lien au message d’origine. Placez uniquement les factures que vous voulez consulter dans ce libellé.
 
-Vous pouvez consulter le mois en cours ou le mois dernier, changer de libellé ou choisir **Retirer ma boîte** depuis le même écran. Un renommage conserve la sélection. Après suppression du libellé, déconnexion de Courrier ou remplacement de la connexion, choisissez à nouveau un libellé. Les commandes de période et les mentions telles que `@Mayassistant factures pour 2026-11 ?` privilégient votre boîte Courrier après la sélection d’un libellé. La boîte de production reste accessible par ses entrées propres dans le menu.
+Vous pouvez ouvrir **Toutes mes factures**, le mois en cours ou le mois dernier, changer de libellé ou choisir **Retirer ma boîte** depuis le même écran. Si votre accès concerne uniquement Courrier, **Menu → Factures** ouvre directement votre historique dès qu’un libellé est sélectionné. Un renommage conserve la sélection. Après suppression du libellé, déconnexion de Courrier ou remplacement de la connexion, choisissez à nouveau un libellé. Les commandes de période et les mentions telles que `@Mayassistant factures pour 2026-11 ?` privilégient votre boîte Courrier après la sélection d’un libellé.
 
 Courrier renouvelle son accès avec le client OAuth déjà configuré. La sélection se fait entièrement dans Slack. La lecture des factures personnelles reste en DM et utilise des appels Gmail de lecture. Les récapitulatifs planifiés et l’archivage Drive concernent la boîte de production. Voir [la décision sur l’autorisation Courrier](adr/0014-factures-courrier.md).
 
@@ -42,7 +44,7 @@ Renseignez ensemble `FACTURES_DRIVE_FOLDER_ID` et `FACTURES_DRIVE_SERVICE_ACCOUN
 
 ## Collecter les PDF Google Cloud
 
-Le relevé de production peut inclure les factures PDF de la console Google Cloud. La facture est rattachée au mois de consommation, même si Google l’émet le mois suivant. Le lien de téléchargement dure 30 minutes. Rouvrez le relevé en DM pour obtenir un nouveau lien. Les PDF restent dans la base de Mayassistant et le parcours Courrier personnel utilise ses propres relevés.
+Le relevé de production peut inclure les factures PDF de la console Google Cloud. Les filtres utilisent le mois et l’année de consommation pour Google Cloud et la date de réception pour Gmail. La colonne **Date** affiche la date d’émission du PDF Google Cloud. Le lien de téléchargement dure 30 minutes. Rouvrez le relevé en DM pour obtenir un nouveau lien. Les PDF restent dans la base de Mayassistant et le parcours Courrier personnel utilise ses propres relevés.
 
 Le collecteur s’exécute sur un poste avec Chrome et Node 24 ou ultérieur. Utilisez un profil Chrome dédié au compte Google autorisé à consulter les documents de facturation. Pour l’accès au compte, le rôle **Lecteur de compte de facturation** permet la consultation des documents. Le collecteur attend une intervention lorsque Google demande une nouvelle authentification. [Autorisations Google Cloud Billing](https://docs.cloud.google.com/billing/docs/how-to/get-invoice#permissions-required-to-access-billing-and-payments-documents)
 

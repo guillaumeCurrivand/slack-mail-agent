@@ -7,7 +7,8 @@ export type TableCell = string | Array<{ text: string; url?: string }>;
 type RowActions = Button | Button[] | null;
 export const mapRowActions = (row: RowActions, map: (button: Button) => Button): RowActions =>
   Array.isArray(row) ? row.map(map) : row && map(row);
-export type MessageTable = { columns: string[]; rows: TableCell[][]; literalText?: boolean; rowButtons?: RowActions[] };
+export type TableFilter = { label: string; values: string[] };
+export type MessageTable = { columns: string[]; rows: TableCell[][]; literalText?: boolean; rowButtons?: RowActions[]; filters?: TableFilter[] };
 export function maxRowActions(table: MessageTable): number {
   return (table.rowButtons ?? []).reduce((max, row) => Math.max(max, Array.isArray(row) ? row.length : Number(!!row)), 0);
 }

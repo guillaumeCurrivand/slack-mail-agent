@@ -3,7 +3,7 @@ import type { JobPayload } from '../../core/modules.js';
 import { boundMenuTarget, type MenuPage } from '../../core/navigation.js';
 import type { Sql } from '../../core/store.js';
 import { escapeCardValue } from '../../core/slack.js';
-import { findBillingEmails, type LabelledMailReader } from './gmail.js';
+import { findBillingEmails, InvoiceHistoryTooLarge, narrowInvoicePeriod, type LabelledMailReader } from './gmail.js';
 
 type Label = { id: string; name: string };
 type MailConnection = Omit<LabelledMailReader, 'labelId'> & {
@@ -47,7 +47,7 @@ export async function courrierMenu(source: CourrierSource, actor: Actor, sql: Sq
         : 'Choisissez le libellé contenant vos factures. Seul ce libellé sera consulté pour vos relevés privés.'),
       buttons: remove,
       links: [
-        ...(label ? [{ label: 'Mon mois dernier', page: 'personal_previous' }, { label: 'Mon mois en cours', page: 'personal_current' }] : []),
+        ...(label ? [{ label: 'Toutes mes factures', page: 'personal_all' }, { label: 'Mon mois dernier', page: 'personal_previous' }, { label: 'Mon mois en cours', page: 'personal_current' }] : []),
         { label: label ? 'Changer de libellé' : 'Choisir un libellé', page: 'personal_labels' },
         { label: 'Retour aux factures', page: 'main' },
       ],
@@ -108,5 +108,5 @@ export async function personalBilling(source: CourrierSource, selection: Selecti
     const emails = await findBillingEmails({ mailbox: connection.mailbox }, period, { ...connection, labelId: label.id });
     if (!await connection.current()) return { error: 'Votre connexion Courrier a changé. Rouvrez Factures.' };
     return { emails, label: label.name };
-  } catch { return { error: unavailable }; }
+  } catch (error) { return { error: error instanceof InvoiceHistoryTooLarge ? narrowInvoicePeriod : unavailable }; }
 }

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { parisTime, shiftMonth } from './calendar.js';
+import { parisTime, reportMonths } from './calendar.js';
 
 const mailboxAddress = z.email().toLowerCase();
 const senderAddresses = z.array(mailboxAddress).min(1).max(10);
@@ -63,6 +63,8 @@ function hasInvoiceLink(part: Part): boolean {
 }
 
 export class MissingInvoiceLabel extends Error {}
+export class InvoiceHistoryTooLarge extends Error {}
+export const narrowInvoicePeriod = 'Le libellé contient trop de messages pour cette période. Utilisez `factures AAAA` ou `factures AAAA-MM` pour affiner.';
 
 export async function openBillingMailbox(config: FacturesConfig, fetcher: typeof fetch) {
   const tokenResponse = await fetcher('https://oauth2.googleapis.com/token', {
@@ -93,20 +95,25 @@ export async function openBillingMailbox(config: FacturesConfig, fetcher: typeof
 
 export async function findBillingEmails(config: { mailbox: string; providers?: FacturesConfig['providers'] },
   period: string, { listMessages, readMessage, labelId }: LabelledMailReader): Promise<BillingEmail[]> {
-  const start = parisTime(period).getTime(), end = parisTime(shiftMonth(period, 1)).getTime();
+  const bounds = reportMonths(period);
+  const start = bounds ? parisTime(bounds.start).getTime() : -Infinity;
+  const end = bounds ? parisTime(bounds.end).getTime() : Infinity;
+  const dates = bounds ? `after:${start / 1000 - 1} before:${end / 1000}` : '';
   const addresses = [...new Set(config.providers?.flatMap(provider => provider.senders))];
   const ids = new Set<string>();
   for (let i = 0; i < Math.max(1, addresses.length); i += 20) {
     const from = addresses.slice(i, i + 20).map(sender => `from:${sender}`).join(' ');
-    const q = `${from ? `{${from}} ` : ''}after:${start / 1000 - 1} before:${end / 1000}`;
-    const params = new URLSearchParams({ q, maxResults: '100', labelIds: labelId });
+    const params = new URLSearchParams({ maxResults: '100', labelIds: labelId });
+    const q = [from && `{${from}}`, dates].filter(Boolean).join(' ');
+    if (q) params.set('q', q);
     const seenPages = new Set<string>();
     for (;;) {
       const result = listed.parse(await listMessages(params));
       result.messages.forEach(entry => ids.add(entry.id));
-      if (ids.size > 1000) throw new Error('Too many Factures Gmail results.');
+      if (ids.size > 1000) throw new InvoiceHistoryTooLarge();
       if (!result.nextPageToken) break;
-      if (seenPages.has(result.nextPageToken) || seenPages.size >= 10) throw new Error('Factures Gmail page limit exceeded.');
+      if (seenPages.has(result.nextPageToken)) throw new Error('Factures Gmail repeated a page.');
+      if (seenPages.size >= 10) throw new InvoiceHistoryTooLarge();
       seenPages.add(result.nextPageToken);
       params.set('pageToken', result.nextPageToken);
     }
@@ -117,8 +124,9 @@ export async function findBillingEmails(config: { mailbox: string; providers?: F
   for (let i = 0; i < messageIds.length; i += 8) {
     const batch = await Promise.all(messageIds.slice(i, i + 8).map(id => readMessage(id) as Promise<Message>));
     for (const message of batch) {
-      const date = Number(message.internalDate);
-      if (!Number.isFinite(date) || date < start || date >= end || !gmailId.safeParse(message.id).success || !message.labelIds?.includes(labelId)) continue;
+      const date = new Date(Number(message.internalDate));
+      const timestamp = date.getTime();
+      if (!Number.isFinite(timestamp) || timestamp < start || timestamp >= end || !gmailId.safeParse(message.id).success || !message.labelIds?.includes(labelId)) continue;
       const header = (name: string) => message.payload.headers?.find(h => h.name.toLowerCase() === name)?.value.trim() ?? '';
       const address = header('from').replace(/^.*<([^<>]+)>$/, '$1').toLowerCase();
       const subject = header('subject').toLowerCase();
@@ -131,7 +139,7 @@ export async function findBillingEmails(config: { mailbox: string; providers?: F
       if (seen.has(key)) continue;
       seen.add(key);
       emails.push({
-        id: message.id, provider: matches?.[0]?.name ?? (mailboxAddress.safeParse(address).success ? address : 'Gmail'), date: new Date(date),
+        id: message.id, provider: matches?.[0]?.name ?? (mailboxAddress.safeParse(address).success ? address : 'Gmail'), date,
         pdfs, document: pdfs.length ? 'pdf' : hasInvoiceLink(message.payload) ? 'portail' : 'à vérifier',
         source: 'https://mail.google.com/mail/u/?authuser=' + encodeURIComponent(config.mailbox) + '#all/' + message.id,
       });

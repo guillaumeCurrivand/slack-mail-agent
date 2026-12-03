@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import { jwtVerify, SignJWT } from 'jose';
 import { z } from 'zod';
 import type { Sql } from '../../core/store.js';
-import { monthPattern, shiftMonth } from './calendar.js';
+import { monthPattern, reportMonths, shiftMonth } from './calendar.js';
 
 const accountId = z.string().regex(/^[A-Z0-9]{6}(?:-[A-Z0-9]{6}){2}$/);
 const token = z.string().regex(/^[\w-]{43,86}$/);
@@ -26,7 +26,7 @@ const schema = `CREATE TABLE IF NOT EXISTS factures_cloud_invoices (
   period text NOT NULL, issued_on text NOT NULL, digest text NOT NULL, pdf bytea NOT NULL,
   PRIMARY KEY(team,account,invoice));`;
 
-export type CloudInvoice = { date: Date; download: string };
+export type CloudInvoice = { period: string; date: Date; download: string };
 
 export function createCloudInvoices(config: NonNullable<ReturnType<typeof readCloudInvoicesConfig>>,
   sql: Sql, options: { team: string; publicUrl: string; signingSecret: string; recipients: string[] }) {
@@ -38,12 +38,14 @@ export function createCloudInvoices(config: NonNullable<ReturnType<typeof readCl
 
   async function list(period: string, recipient: string): Promise<CloudInvoice[]> {
     if (!recipients.includes(recipient)) return [];
-    const { rows } = await sql.query(`SELECT id,issued_on FROM factures_cloud_invoices
-      WHERE team=$1 AND account=$2 AND period=$3 ORDER BY issued_on DESC,invoice`, [team, account, period]);
+    const bounds = reportMonths(period);
+    const { rows } = await sql.query(`SELECT id,period,issued_on FROM factures_cloud_invoices
+      WHERE team=$1 AND account=$2 AND ($3::text IS NULL OR (period >= $3 AND period < $4))
+      ORDER BY period DESC,issued_on DESC,invoice`, [team, account, bounds?.start ?? null, bounds?.end ?? null]);
     return Promise.all(rows.map(async row => {
       const ticket = await new SignJWT({ document: row.id, account, team }).setProtectedHeader({ alg: 'HS256' })
         .setIssuer(publicUrl).setAudience(audience).setSubject(recipient).setExpirationTime('30m').sign(key);
-      return { date: new Date(`${row.issued_on}T12:00:00Z`), download: `${publicUrl}${urlPath}/pdf/${row.id}#${ticket}` };
+      return { period: row.period, date: new Date(`${row.issued_on}T12:00:00Z`), download: `${publicUrl}${urlPath}/pdf/${row.id}#${ticket}` };
     }));
   }
 

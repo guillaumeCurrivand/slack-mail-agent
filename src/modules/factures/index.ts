@@ -3,19 +3,20 @@ import type { AssistantModule, ConnectionItem } from '../../core/modules.js';
 import type { MenuPage } from '../../core/navigation.js';
 import { escapeCardValue, SlackDeliveryRejected } from '../../core/slack.js';
 import { JobStore, type Sql } from '../../core/store.js';
-import { monthPattern, parisMonth, parisTime, shiftMonth } from './calendar.js';
+import { allPeriods, monthPattern, parisMonth, parisTime, shiftMonth, yearPattern } from './calendar.js';
 import { openInvoiceArchive, readArchiveConfig } from './drive.js';
-import { findBillingEmails, MissingInvoiceLabel, openBillingMailbox, readFacturesConfig, readInvoicePdf, type BillingEmail } from './gmail.js';
+import { findBillingEmails, InvoiceHistoryTooLarge, MissingInvoiceLabel, narrowInvoicePeriod, openBillingMailbox, readFacturesConfig, readInvoicePdf, type BillingEmail } from './gmail.js';
 import { changeCourrierSource, courrierMenu, personalBilling, selectedSource, sourceActions, sourceSchema, type CourrierSource } from './courrier.js';
 import type { CloudInvoice, createCloudInvoices } from './google-cloud.js';
 
 export { readArchiveConfig, readFacturesConfig };
 
-const guide = 'En DM, ouvrez Factures dans le menu. Avec un Gmail déjà connecté dans Courrier, ouvrez Utiliser ma boîte Courrier et choisissez le libellé à consulter. Retirer ma boîte retire cette autorisation. Vos relevés Courrier restent privés. Envoyez factures mois dernier, factures ce mois ou factures 2026-11 pour consulter la source choisie. La boîte de production est accessible séparément aux utilisateurs autorisés. Son récapitulatif et son archivage Drive sont réglés par l’opérateur. La consultation n’utilise pas d’IA.';
+const guide = 'En DM, ouvrez Factures dans le menu pour voir l’historique et filtrer le tableau interactif par mois ou année. Envoyez factures toutes, factures 2026, factures 2026-11, factures ce mois ou factures mois dernier pour consulter la source choisie. Avec un Gmail déjà connecté dans Courrier, ouvrez Utiliser ma boîte Courrier et choisissez le libellé à consulter. Retirer ma boîte retire cette autorisation. Vos relevés Courrier restent privés. La boîte de production est accessible aux utilisateurs autorisés. Son récapitulatif et son archivage Drive sont réglés par l’opérateur. La consultation n’utilise pas d’IA.';
+const reportCommands = 'Envoyez `factures toutes`, `factures AAAA`, `factures AAAA-MM`, `factures mois dernier` ou `factures ce mois`.';
 const notAllowed = 'La consultation des factures est réservée aux personnes autorisées par l’administrateur.';
 const periods = new Intl.DateTimeFormat('fr-FR', { month: 'long', year: 'numeric', timeZone: 'Europe/Paris' });
 const dates = new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeZone: 'Europe/Paris' });
-const summarize = (period: string) => `Factures · ${periods.format(parisTime(period))}`;
+const summarize = (period: string) => `Factures · ${period === allPeriods ? 'Toutes les périodes' : yearPattern.test(period) ? period : periods.format(parisTime(period))}`;
 const labels = { pdf: 'PDF joint', portail: 'Lien vers le portail', 'à vérifier': 'Document à vérifier' };
 const back = [{ label: 'Retour aux factures', page: 'main' }];
 const emailLine = (email: BillingEmail) => `• ${escapeCardValue(email.provider)} · ${dates.format(email.date)} · ${labels[email.document]} · [Mail source](${email.source})`;
@@ -25,11 +26,18 @@ const summarizeLines = (lines: string[], cloud = false) => (lines.length ? lines
 const invoiceList = (emails: BillingEmail[], prose: boolean, cloud: CloudInvoice[] = []): Pick<MenuPage, 'text' | 'table'> => {
   if (prose || (!emails.length && !cloud.length)) return { text: summarizeLines([...cloud.map(cloudLine), ...emails.map(emailLine)], !!cloud.length) };
   const text = `${emails.length} e-mail(s) de facturation repéré(s).` + (cloud.length ? ` ${cloud.length} facture(s) Google Cloud.` : '');
+  const entries = [
+    ...cloud.map(invoice => ({ period: invoice.period, date: invoice.date,
+      row: ['Google Cloud', dates.format(invoice.date), 'PDF collecté', [{ text: 'Télécharger le PDF', url: invoice.download }]] })),
+    ...emails.map(email => ({ period: parisMonth(email.date), date: email.date,
+      row: [email.provider, dates.format(email.date), labels[email.document], [{ text: 'Mail source', url: email.source }]] })),
+  ].sort((a, b) => b.period.localeCompare(a.period) || b.date.getTime() - a.date.getTime());
   return { text, table: {
     columns: ['Fournisseur', 'Date', 'Document', 'Source'], literalText: true,
-    rows: [
-      ...cloud.map(invoice => ['Google Cloud', dates.format(invoice.date), 'PDF collecté', [{ text: 'Télécharger le PDF', url: invoice.download }]]),
-      ...emails.map(email => [email.provider, dates.format(email.date), labels[email.document], [{ text: 'Mail source', url: email.source }]]),
+    rows: entries.map(entry => entry.row),
+    filters: [
+      { label: 'Année', values: entries.map(({ period }) => period.slice(0, 4)) },
+      { label: 'Mois', values: entries.map(({ period }) => periods.format(parisTime(period))) },
     ],
   } };
 };
@@ -42,7 +50,8 @@ export function createFacturesModule(config: ReturnType<typeof readFacturesConfi
   const pilotAccess = (actor: Actor) => recipients.includes(actor.user);
   const periodFor = (text: string, at: Date) => {
     const current = parisMonth(at);
-    if (monthPattern.test(text)) return text;
+    if (text === 'toutes') return allPeriods;
+    if (monthPattern.test(text) || yearPattern.test(text)) return text;
     if (text === 'ce mois') return current;
     if (text === 'mois dernier') return shiftMonth(current, -1);
   };
@@ -79,6 +88,7 @@ export function createFacturesModule(config: ReturnType<typeof readFacturesConfi
     catch (error) {
       const list = documents.length ? invoiceList([], prose, documents) : undefined;
       const warning = error instanceof MissingInvoiceLabel ? 'Le libellé Gmail configuré est introuvable. Demandez à l’administrateur de vérifier son nom.'
+        : error instanceof InvoiceHistoryTooLarge ? narrowInvoicePeriod
         : 'La boîte Factures est indisponible. Demandez à l’administrateur de vérifier la connexion Google.';
       return { kind: summarize(period),
         ...list, text: list ? `${list.text}\n\n${warning}` : warning,
@@ -122,15 +132,19 @@ export function createFacturesModule(config: ReturnType<typeof readFacturesConfi
       if (!privateAccess(actor) || (!courrier && !pilotAccess(actor))) return { kind: 'Factures', text: notAllowed };
       if (courrier && (page === 'personal' || page === 'personal_labels')) return courrierMenu(courrier, actor, sql, page === 'personal_labels');
       const at = new Date(now());
-      if (courrier && (page === 'personal_current' || page === 'personal_previous')) {
-        return privateReport(actor, periodFor(page === 'personal_current' ? 'ce mois' : 'mois dernier', at)!, sql, true);
+      if (courrier && (page === 'personal_all' || page === 'personal_current' || page === 'personal_previous')) {
+        const period = page === 'personal_all' ? allPeriods : periodFor(page === 'personal_current' ? 'ce mois' : 'mois dernier', at)!;
+        return privateReport(actor, period, sql, true);
       }
-      const month = periodFor(page === 'current' ? 'ce mois' : page === 'previous' ? 'mois dernier' : page, at);
-      if (month && pilotAccess(actor)) return readReport(month, sql, actor.user);
-      return { kind: 'Factures', text: 'Choisissez la boîte de facturation à consulter.', links: [
+      const period = periodFor(page === 'current' ? 'ce mois' : page === 'previous' ? 'mois dernier' : page, at);
+      if (period && pilotAccess(actor)) return readReport(period, sql, actor.user);
+      const links = [
         ...(courrier ? [{ label: 'Utiliser ma boîte Courrier', page: 'personal' }] : []),
         ...(pilotAccess(actor) ? [{ label: 'Production · Mois dernier', page: 'previous' }, { label: 'Production · Ce mois', page: 'current' }] : []),
-      ] };
+      ];
+      if (pilotAccess(actor)) return { ...await readReport(allPeriods, sql, actor.user), links };
+      if (courrier && await selectedSource(actor, sql)) return { ...await privateReport(actor, allPeriods, sql, true), links };
+      return { kind: 'Factures', text: 'Choisissez la boîte de facturation à consulter.', links };
     },
     async handle(actor, payload, id, context) {
       if (!privateAccess(actor) || (!courrier && !pilotAccess(actor))) return context.messenger.send(actor, { kind: 'Factures', text: notAllowed });
@@ -140,16 +154,16 @@ export function createFacturesModule(config: ReturnType<typeof readFacturesConfi
       } else {
         const period = periodFor(String(payload.text ?? '').trim().toLowerCase(), context.requestedAt);
         page = period ? await privateReport(actor, period, context.sql) : { kind: 'Factures',
-          text: 'Envoyez factures mois dernier, factures ce mois ou factures AAAA-MM. Le menu Factures permet aussi de choisir votre boîte.', links: back };
+          text: reportCommands, links: back };
       }
       const withLinks: MenuPage = { ...page, links: page.links?.map(link => ({ ...link, page: `factures:${link.page}` })) };
       await context.messenger.send(actor, withLinks);
     },
     async answerQuestion(actor, question, _id, context) {
       if (!privateAccess(actor)) return notAllowed;
-      const period = periodFor(question.match(/\b20\d{2}-\d{2}\b/)?.[0] ??
+      const period = periodFor(question.match(/\b20\d{2}(?:-\d{2})?\b/)?.[0] ??
         (/ce mois|mois en cours|this month/i.test(question) ? 'ce mois' : 'mois dernier'), context.requestedAt);
-      if (!period) return 'Indique une période au format AAAA-MM.';
+      if (!period) return 'Indique une période au format AAAA ou AAAA-MM.';
       const report = await privateReport(actor, period, context.sql, false, true);
       return `**${report.kind}**\n\n${report.text}`;
     },

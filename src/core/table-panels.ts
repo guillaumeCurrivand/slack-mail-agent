@@ -108,13 +108,15 @@ export function createTablePanels(config: PanelConfig, database: Sql, findModule
         if (!allowEmbed(request, reply)) return reply.code(403).send();
         const current = await session(request);
         if (!current) return reply.code(401).send();
-        const { columns, rows, literalText, rowButtons } = current.table;
-        const filterColumn = columns.findIndex((heading, index) => {
+        const { columns, rows, literalText, rowButtons, filters } = current.table;
+        const explicitFilters = filters?.filter(filter => filter.values.length === rows.length) ?? [];
+        const filterColumn = explicitFilters.length ? -1 : columns.findIndex((heading, index) => {
           if (!/^(?:Accès|Statut|État(?: enregistré)?|Type|Visibilité|Priorité)$/.test(heading)) return false;
           const values = new Set(rows.map(row => cellText(row[index] ?? '')).filter(value => value && value.length <= 100));
           return values.size >= 2 && values.size <= 30;
         });
         return { title: current.content.kind ?? 'Tableau', columns, rows: rows.map(row => row.map(cell => embeddedTableCell(cell, literalText))),
+          ...(explicitFilters.length ? { filters: explicitFilters } : {}),
           ...(filterColumn < 0 ? {} : { filterColumn }),
           ...(rowButtons ? { actions: rowButtons.map(row => row ? [row].flat().map(button => ({ label: button.label,
             direct: !!readOnlyAction(button, current.source, current.actor, current.content) })) : []) } : {}),

@@ -34,7 +34,6 @@ export function embeddedTablePage(nonce: string, apiPath: string): string {
     <h1 id="title">Mayassistant</h1>
     <div class="filters" id="filters" hidden>
       <label>Rechercher<input type="search" id="search" autocomplete="off"></label>
-      <label id="filter-label"><span id="filter-title"></span><select id="filter"><option value="">Tous</option></select></label>
     </div>
     <p id="status" role="status">Chargement du tableau…</p>
     <div class="scroll" id="results" hidden><table aria-labelledby="title"><thead></thead><tbody></tbody></table></div>
@@ -44,7 +43,7 @@ export function embeddedTablePage(nonce: string, apiPath: string): string {
     const token = location.hash.slice(1);
     const status = document.getElementById('status');
     const search = document.getElementById('search');
-    const filter = document.getElementById('filter');
+    const filterBar = document.getElementById('filters');
     const tbody = document.querySelector('tbody');
     const activated = new Set();
     const headers = { Authorization: 'Bearer ' + token };
@@ -94,7 +93,7 @@ export function embeddedTablePage(nonce: string, apiPath: string): string {
       if (!token) { status.textContent = 'Ouvrez ce tableau depuis la carte dans votre conversation Slack.'; return; }
       const response = await fetch(base + '/donnees', { headers, credentials: 'omit' });
       if (!response.ok) throw new Error('Unavailable');
-      const { title, columns, rows, filterColumn, actions = [] } = await response.json();
+      const { title, columns, rows, filterColumn, filters, actions = [] } = await response.json();
       const hasActions = actions.some(row => row.length);
       document.title = title + ' · Mayassistant';
       document.getElementById('title').textContent = title;
@@ -106,17 +105,27 @@ export function embeddedTablePage(nonce: string, apiPath: string): string {
         headings.append(th);
       }
       document.querySelector('thead').append(headings);
-      if (filterColumn === undefined || filterColumn < 0) document.getElementById('filter-label').hidden = true;
-      else {
-        document.getElementById('filter-title').textContent = columns[filterColumn];
-        for (const value of new Set(rows.map(row => read(row[filterColumn])).filter(value => value && value.length <= 100))) filter.add(new Option(value, value));
-      }
+      const definitions = filters ?? (filterColumn >= 0 ? [{ label: columns[filterColumn], values: rows.map(row => read(row[filterColumn])) }] : []);
+      const controls = definitions.map(({ label, values }, index) => {
+        const field = document.createElement('label');
+        const caption = document.createElement('span');
+        caption.id = 'filter-title-' + index;
+        caption.textContent = label;
+        const select = document.createElement('select');
+        select.setAttribute('aria-labelledby', caption.id);
+        select.add(new Option('Tout afficher', ''));
+        for (const value of new Set(values.filter(value => value && value.length <= 100))) select.add(new Option(value, value));
+        field.append(caption, select);
+        filterBar.append(field);
+        select.addEventListener('change', render);
+        return { select, values };
+      });
 
       function render() {
         tbody.replaceChildren();
         const query = search.value.trim().toLocaleLowerCase('fr');
         rows.forEach((row, index) => {
-          if (filter.value && read(row[filterColumn]) !== filter.value) return;
+          if (controls.some(({ select, values }) => select.value && values[index] !== select.value)) return;
           if (!row.some(cell => read(cell).toLocaleLowerCase('fr').includes(query))) return;
           const tr = document.createElement('tr');
           tr.append(...row.map(renderCell));
@@ -142,8 +151,7 @@ export function embeddedTablePage(nonce: string, apiPath: string): string {
       }
 
       search.addEventListener('input', render);
-      filter.addEventListener('change', render);
-      document.getElementById('filters').hidden = false;
+      filterBar.hidden = false;
       document.getElementById('results').hidden = false;
       render();
     }
